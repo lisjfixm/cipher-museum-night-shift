@@ -32,6 +32,20 @@ interface GameCallbacks {
 const BOOTH_W = 6;
 const BOOTH_D = 6;
 const WALL_H = 3.2;
+// 玻璃後方的大展廳：地板下沉，天花板與隔間同高。
+const HALL_FLOOR = -0.6;
+const HALL_W = 16;
+const HALL_BACK = 15;
+const HALL_DEPTH = HALL_BACK - BOOTH_D / 2;
+const HALL_CENTER_Z = (BOOTH_D / 2 + HALL_BACK) / 2;
+
+function stdMaterial(color: number | THREE.Color, roughness = 0.9, metalness = 0): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+}
+
+function dim(color: number, factor: number): THREE.Color {
+  return new THREE.Color(color).multiplyScalar(factor);
+}
 
 function makeTextTexture(lines: { text: string; italic: number[] }[], accent: string, width = 1024, height = 512): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -334,14 +348,64 @@ export class MuseumGame {
   private buildChapterShell(): void {
     if (!this.chapter) return;
     const p = this.chapter.palette;
-    this.scene.fog = new THREE.Fog(p.fog, 6, 22);
+    const group = this.roomGroup!;
+    this.scene.fog = new THREE.Fog(p.fog, 9, 30);
 
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(BOOTH_W, BOOTH_D),
-      new THREE.MeshStandardMaterial({ color: p.floor, roughness: 0.9 }),
-    );
+    // 隔間（小房間）地板與天花板
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, BOOTH_D), stdMaterial(p.floor, 0.9));
     floor.rotation.x = -Math.PI / 2;
-    this.roomGroup?.add(floor);
+    group.add(floor);
+
+    const boothCeil = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, BOOTH_D), stdMaterial(dim(p.wall, 0.8), 0.95));
+    boothCeil.rotation.x = Math.PI / 2;
+    boothCeil.position.set(0, WALL_H, 0);
+    group.add(boothCeil);
+
+    // 玻璃後方的大展廳：地板下沉、天花板與小房間同高
+    const hallFloorMat = new THREE.MeshStandardMaterial({ color: dim(p.floor, 0.78), roughness: 0.95, emissive: dim(p.floor, 0.5), emissiveIntensity: 0.12 });
+    const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, HALL_DEPTH), hallFloorMat);
+    hallFloor.rotation.x = -Math.PI / 2;
+    hallFloor.position.set(0, HALL_FLOOR, HALL_CENTER_Z);
+    group.add(hallFloor);
+
+    const hallCeil = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, HALL_DEPTH), stdMaterial(dim(p.wall, 0.75), 0.95));
+    hallCeil.rotation.x = Math.PI / 2;
+    hallCeil.position.set(0, WALL_H, HALL_CENTER_Z);
+    group.add(hallCeil);
+
+    const hallWallMat = new THREE.MeshStandardMaterial({ color: dim(p.wall, 0.82), roughness: 0.95, emissive: dim(p.wall, 0.5), emissiveIntensity: 0.12 });
+    const hallWallH = WALL_H - HALL_FLOOR;
+    const hallLeft = new THREE.Mesh(new THREE.PlaneGeometry(HALL_DEPTH, hallWallH), hallWallMat);
+    hallLeft.rotation.y = Math.PI / 2;
+    hallLeft.position.set(-HALL_W / 2, (WALL_H + HALL_FLOOR) / 2, HALL_CENTER_Z);
+    const hallRight = hallLeft.clone();
+    hallRight.rotation.y = -Math.PI / 2;
+    hallRight.position.x = HALL_W / 2;
+    const hallBack = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, hallWallH), hallWallMat);
+    hallBack.position.set(0, (WALL_H + HALL_FLOOR) / 2, HALL_BACK);
+    group.add(hallLeft, hallRight, hallBack);
+
+    // 高低地板交界的門檻階沿
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, -HALL_FLOOR, 0.18), stdMaterial(p.wall, 0.9));
+    curb.position.set(0, HALL_FLOOR / 2, BOOTH_D / 2);
+    group.add(curb);
+
+    // 大廳左右立柱，拉開縱深
+    const colMat = stdMaterial(dim(p.wall, 0.9), 0.85);
+    for (const sx of [-1, 1]) {
+      for (const z of [6.5, 11.5]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.5, hallWallH, 0.5), colMat);
+        col.position.set(sx * (HALL_W / 2 - 0.6), (WALL_H + HALL_FLOOR) / 2, z);
+        group.add(col);
+      }
+    }
+
+    // 大廳主暖光＋靠近玻璃的補光（比隔間暗）
+    const hallLight = new THREE.PointLight(p.light, 2.2, 18, 1.6);
+    hallLight.position.set(0, 2.6, HALL_CENTER_Z);
+    const hallFill = new THREE.PointLight(p.light, 1.2, 12, 1.6);
+    hallFill.position.set(0, 1.8, 5.5);
+    group.add(hallLight, hallFill);
   }
 
   private clearRoom(): void {
@@ -450,19 +514,20 @@ export class MuseumGame {
     machine.userData.display = dispTex;
     machine.userData.canvas = dispCanvas;
 
-    // 後牆玻璃（隔間，朝向中央教學塔）
+    // 後牆玻璃（隔間與大展廳之間，落地至下沉地板）
+    const glassH = WALL_H - HALL_FLOOR;
     const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(BOOTH_W, WALL_H),
+      new THREE.PlaneGeometry(BOOTH_W, glassH),
       new THREE.MeshStandardMaterial({
         color: 0xbfe0ea,
         transparent: true,
-        opacity: 0.26,
+        opacity: 0.22,
         roughness: 0.05,
         metalness: 0.1,
         side: THREE.DoubleSide,
       }),
     );
-    glass.position.set(0, WALL_H / 2, BOOTH_D / 2);
+    glass.position.set(0, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
     group.add(glass);
 
     // 玻璃金屬邊框
@@ -470,32 +535,34 @@ export class MuseumGame {
     const frameTop = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, 0.08, 0.08), frameMat);
     frameTop.position.set(0, WALL_H - 0.04, BOOTH_D / 2);
     const frameBottom = frameTop.clone();
-    frameBottom.position.y = 0.04;
-    const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, WALL_H, 0.08), frameMat);
-    frameLeft.position.set(-BOOTH_W / 2, WALL_H / 2, BOOTH_D / 2);
+    frameBottom.position.y = HALL_FLOOR + 0.04;
+    const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, glassH, 0.08), frameMat);
+    frameLeft.position.set(-BOOTH_W / 2, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
     const frameRight = frameLeft.clone();
     frameRight.position.x = BOOTH_W / 2;
     group.add(frameTop, frameBottom, frameLeft, frameRight);
 
-    // 中央上方黃色吊燈
+    // 隔間中央上方黃色吊燈（吊線接天花板，燈泡加大發光）
     const lamp = new THREE.Group();
     const cordMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.6 });
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.7, 8), cordMat);
-    cord.position.y = 2.85;
+    const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12), cordMat);
+    canopy.position.y = WALL_H - 0.025;
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 8), cordMat);
+    cord.position.y = WALL_H - 0.325;
     const shadeMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.3, 20, 1, true), shadeMat);
-    shade.position.y = 2.5;
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.32, 20, 1, true), shadeMat);
+    shade.position.y = 2.55;
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffe28a,
       emissive: 0xffd24a,
-      emissiveIntensity: 1.2,
+      emissiveIntensity: 1.7,
       roughness: 0.4,
     });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), bulbMat);
-    bulb.position.y = 2.4;
-    const lampLight = new THREE.PointLight(0xffd24a, 1.3, 11, 1.6);
-    lampLight.position.set(0, 2.4, 0);
-    lamp.add(cord, shade, bulb, lampLight);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), bulbMat);
+    bulb.position.y = 2.42;
+    const lampLight = new THREE.PointLight(0xffd24a, 1.6, 10, 1.6);
+    lampLight.position.set(0, 2.42, 0);
+    lamp.add(canopy, cord, shade, bulb, lampLight);
     lamp.position.set(0, 0, 0);
     group.add(lamp);
 
@@ -552,21 +619,26 @@ export class MuseumGame {
     this.doorMesh = door;
     this.interactables.push(doorProxy);
 
-    // 中央教學塔（玻璃外）
+    // 中央教學塔（玻璃外的大展廳中，立於下沉地板）
     this.tower = new THREE.Group();
+    const pedestal = new THREE.Mesh(
+      new THREE.BoxGeometry(1.2, 0.3, 1.2),
+      stdMaterial(dim(p.wall, 0.8), 0.85),
+    );
+    pedestal.position.y = HALL_FLOOR + 0.15;
     const core = new THREE.Mesh(
       new THREE.CylinderGeometry(0.5, 0.65, 2.2, 20),
       new THREE.MeshStandardMaterial({ color: p.wall, emissive: p.accent, emissiveIntensity: 0.25, roughness: 0.6 }),
     );
-    core.position.y = 1.4;
+    core.position.y = HALL_FLOOR + 0.3 + 1.1;
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(0.8, 0.05, 10, 32),
       new THREE.MeshStandardMaterial({ color: p.accent, emissive: p.accent, emissiveIntensity: 0.6 }),
     );
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 1.6;
-    this.tower.add(core, ring);
-    this.tower.position.set(0, 0, BOOTH_D / 2 + 2.2);
+    ring.position.y = HALL_FLOOR + 1.5;
+    this.tower.add(pedestal, core, ring);
+    this.tower.position.set(0, 0, HALL_CENTER_Z);
     group.add(this.tower);
   }
 
