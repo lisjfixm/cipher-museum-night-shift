@@ -450,13 +450,54 @@ export class MuseumGame {
     machine.userData.display = dispTex;
     machine.userData.canvas = dispCanvas;
 
-    // 後牆玻璃
+    // 後牆玻璃（隔間，朝向中央教學塔）
     const glass = new THREE.Mesh(
       new THREE.PlaneGeometry(BOOTH_W, WALL_H),
-      new THREE.MeshStandardMaterial({ color: 0x9fc6d8, transparent: true, opacity: 0.16, roughness: 0.1, metalness: 0.1 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xbfe0ea,
+        transparent: true,
+        opacity: 0.26,
+        roughness: 0.05,
+        metalness: 0.1,
+        side: THREE.DoubleSide,
+      }),
     );
     glass.position.set(0, WALL_H / 2, BOOTH_D / 2);
     group.add(glass);
+
+    // 玻璃金屬邊框
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3a4656, roughness: 0.6, metalness: 0.5 });
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, 0.08, 0.08), frameMat);
+    frameTop.position.set(0, WALL_H - 0.04, BOOTH_D / 2);
+    const frameBottom = frameTop.clone();
+    frameBottom.position.y = 0.04;
+    const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, WALL_H, 0.08), frameMat);
+    frameLeft.position.set(-BOOTH_W / 2, WALL_H / 2, BOOTH_D / 2);
+    const frameRight = frameLeft.clone();
+    frameRight.position.x = BOOTH_W / 2;
+    group.add(frameTop, frameBottom, frameLeft, frameRight);
+
+    // 中央上方黃色吊燈
+    const lamp = new THREE.Group();
+    const cordMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.6 });
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.7, 8), cordMat);
+    cord.position.y = 2.85;
+    const shadeMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.3, 20, 1, true), shadeMat);
+    shade.position.y = 2.5;
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xffe28a,
+      emissive: 0xffd24a,
+      emissiveIntensity: 1.2,
+      roughness: 0.4,
+    });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), bulbMat);
+    bulb.position.y = 2.4;
+    const lampLight = new THREE.PointLight(0xffd24a, 1.3, 11, 1.6);
+    lampLight.position.set(0, 2.4, 0);
+    lamp.add(cord, shade, bulb, lampLight);
+    lamp.position.set(0, 0, 0);
+    group.add(lamp);
 
     // 側牆
     const sideMat = new THREE.MeshStandardMaterial({ color: p.wall, roughness: 0.95 });
