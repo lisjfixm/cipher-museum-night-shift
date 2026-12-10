@@ -20,7 +20,7 @@ export interface LevelUIState {
   levelIndex: number;
   levelCount: number;
   hint: boolean;
-  focused: 'none' | 'machine' | 'door' | 'tool';
+  focused: 'none' | 'machine' | 'door' | 'tool' | 'submit' | 'back';
   doorOpen: boolean;
 }
 
@@ -45,6 +45,25 @@ function stdMaterial(color: number | THREE.Color, roughness = 0.9, metalness = 0
 
 function dim(color: number, factor: number): THREE.Color {
   return new THREE.Color(color).multiplyScalar(factor);
+}
+
+/** 單字磚字母貼圖（快取重複使用）。 */
+function letterTexture(ch: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#10130f';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = '#e8dcc2';
+  ctx.font = 'bold 72px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(ch, 64, 70);
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function makeTextTexture(lines: { text: string; italic: number[] }[], accent: string, width = 1024, height = 512): THREE.CanvasTexture {
@@ -91,7 +110,7 @@ export class MuseumGame {
   private level: PuzzleLevel | null = null;
   private input = '';
   private status: MachineStatus = 'idle';
-  private focused: 'none' | 'machine' | 'door' | 'tool' = 'none';
+  private focused: 'none' | 'machine' | 'door' | 'tool' | 'submit' | 'back' = 'none';
   private wrongCount = 0;
   private idleTimer = 0;
   private hintActive = false;
@@ -107,6 +126,10 @@ export class MuseumGame {
   private tower: THREE.Group | null = null;
   private doorMesh: THREE.Mesh | null = null;
   private machineMesh: THREE.Mesh | null = null;
+
+  // 3D 操作台：答案字磚槽與實體按鈕
+  private tileSlots: THREE.Mesh[] = [];
+  private answerTiles: THREE.Mesh[] = [];
 
   // 觸控狀態
   private moveAxis = { x: 0, z: 0 };
@@ -316,8 +339,17 @@ export class MuseumGame {
     const prev = this.focused;
     this.focused = 'none';
     if (hits.length > 0) {
-      const kind = hits[0].object.userData.kind as 'machine' | 'door' | 'tool';
-      this.focused = kind;
+      const obj = hits[0].object;
+      const action = obj.userData.action as 'submit' | 'back' | undefined;
+      if (action === 'submit') {
+        this.submit();
+        return;
+      }
+      if (action === 'back') {
+        this.backspace();
+        return;
+      }
+      this.focused = (obj.userData.kind as typeof this.focused) ?? 'none';
     }
     if (this.focused !== prev) sfx.click();
     this.pushUI();
@@ -421,6 +453,8 @@ export class MuseumGame {
       });
     }
     this.interactables = [];
+    this.tileSlots = [];
+    this.answerTiles = [];
     this.roomGroup = new THREE.Group();
     this.scene.add(this.roomGroup);
   }
@@ -447,7 +481,7 @@ export class MuseumGame {
     const p = this.chapter.palette;
     const group = this.roomGroup!;
 
-    // 題目牆（正前方）
+    // 題目牆（正前方）：立體鑲框展示板
     const wallTex = makeTextTexture(this.level.wall, `#${p.accent.toString(16).padStart(6, '0')}`);
     const board = new THREE.Mesh(
       new THREE.PlaneGeometry(4.4, 2.3),
@@ -455,6 +489,23 @@ export class MuseumGame {
     );
     board.position.set(0, 1.7, -BOOTH_D / 2 + 0.05);
     group.add(board);
+
+    const boardBack = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 2.5, 0.1),
+      stdMaterial(dim(p.wall, 0.7), 0.9),
+    );
+    boardBack.position.set(0, 1.7, -BOOTH_D / 2 - 0.05);
+    group.add(boardBack);
+    const boardFrameMat = stdMaterial(p.accent, 0.5, 0.4);
+    const bFrameTop = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.1, 0.12), boardFrameMat);
+    bFrameTop.position.set(0, 2.92, -BOOTH_D / 2 + 0.08);
+    const bFrameBottom = bFrameTop.clone();
+    bFrameBottom.position.y = 0.48;
+    const bFrameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.5, 0.12), boardFrameMat);
+    bFrameLeft.position.set(-2.25, 1.7, -BOOTH_D / 2 + 0.08);
+    const bFrameRight = bFrameLeft.clone();
+    bFrameRight.position.x = 2.25;
+    group.add(bFrameTop, bFrameBottom, bFrameLeft, bFrameRight);
 
     // 密碼機（依機器類型切換造型）
     const machineMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 });
@@ -500,19 +551,50 @@ export class MuseumGame {
     group.add(proxy);
     this.interactables.push(proxy);
 
-    // 機器顯示板
-    const dispCanvas = document.createElement('canvas');
-    dispCanvas.width = 512;
-    dispCanvas.height = 128;
-    const dispTex = new THREE.CanvasTexture(dispCanvas);
-    const display = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.9, 0.48),
-      new THREE.MeshBasicMaterial({ map: dispTex }),
-    );
-    display.position.set(0, 0.78, -BOOTH_D / 2 + 0.81);
-    group.add(display);
-    machine.userData.display = dispTex;
-    machine.userData.canvas = dispCanvas;
+    // 3D 操作台：答案字磚槽＋實體按鈕（取代平面顯示板）
+    const answerLen = this.level.answer.length;
+    const rackMat = stdMaterial(0x2a2d33, 0.5, 0.4);
+    const rackBase = new THREE.Mesh(new THREE.BoxGeometry(Math.max(answerLen * 0.28, 1.6), 0.12, 0.5), rackMat);
+    rackBase.position.set(0, 0.95, -1.7);
+    group.add(rackBase);
+
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.8 });
+    const slotW = 0.24;
+    const spacing = 0.28;
+    const startX = -((answerLen - 1) * spacing) / 2;
+    for (let i = 0; i < answerLen; i += 1) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(slotW, 0.26, 0.06), slotMat);
+      slot.position.set(startX + i * spacing, 1.08, -1.7);
+      group.add(slot);
+      this.tileSlots.push(slot);
+
+      const tile = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.22, 0.05),
+        new THREE.MeshStandardMaterial({ color: p.accent, emissive: p.accent, emissiveIntensity: 0.25, roughness: 0.5 }),
+      );
+      tile.position.set(startX + i * spacing, 1.08, -1.66);
+      tile.visible = false;
+      group.add(tile);
+      this.answerTiles.push(tile);
+    }
+
+    // 實體按鈕：退格（左）、提交（右）
+    const mkButton = (label: string, action: 'back' | 'submit', x: number, color: number) => {
+      const btn = new THREE.Mesh(
+        new THREE.BoxGeometry(0.44, 0.16, 0.22),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }),
+      );
+      btn.position.set(x, 1.0, -1.7);
+      btn.userData.action = action;
+      const proxy = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+      proxy.position.copy(btn.position);
+      proxy.userData.action = action;
+      group.add(btn, proxy);
+      this.interactables.push(proxy);
+      void label;
+    };
+    mkButton('退格', 'back', -(Math.max(answerLen * 0.28, 1.6) / 2 + 0.35), 0x4a3b22);
+    mkButton('提交', 'submit', Math.max(answerLen * 0.28, 1.6) / 2 + 0.35, 0x2a3b2a);
 
     // 後牆玻璃（隔間與大展廳之間，落地至下沉地板）
     const glassH = WALL_H - HALL_FLOOR;
@@ -576,6 +658,25 @@ export class MuseumGame {
     right.position.x = BOOTH_W / 2;
     group.add(left, right);
 
+    // 前牆實體封閉＋四角立柱＋踢腳線（完整 3D 隔間）
+    const frontWall = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, WALL_H), sideMat);
+    frontWall.position.set(0, WALL_H / 2, -BOOTH_D / 2);
+    group.add(frontWall);
+    const colCornerMat = stdMaterial(dim(p.wall, 0.85), 0.9);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.25, WALL_H, 0.25), colCornerMat);
+        col.position.set(sx * (BOOTH_W / 2 - 0.12), WALL_H / 2, sz * (BOOTH_D / 2 - 0.12));
+        group.add(col);
+      }
+    }
+    const baseMat = stdMaterial(dim(p.wall, 0.6), 0.9);
+    for (const sx of [-1, 1]) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, BOOTH_D), baseMat);
+      base.position.set(sx * (BOOTH_W / 2 - 0.03), 0.06, 0);
+      group.add(base);
+    }
+
     // 工具牆（繪製該關專用參考資料）
     if (this.level.toolWall) {
       const toolCanvas = document.createElement('canvas');
@@ -597,7 +698,12 @@ export class MuseumGame {
       tool.rotation.y = Math.PI / 2;
       tool.position.set(-BOOTH_W / 2 + 0.05, 1.6, 0);
       tool.userData.kind = 'tool';
-      group.add(tool);
+      const toolBack = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 1.86, 2.76),
+        stdMaterial(dim(p.wall, 0.7), 0.9),
+      );
+      toolBack.position.set(-BOOTH_W / 2 + 0.02, 1.6, 0);
+      group.add(tool, toolBack);
       this.interactables.push(tool);
     }
 
@@ -743,18 +849,16 @@ export class MuseumGame {
       this.pushUI();
     }
 
-    // 機器顯示板即時更新
-    if (this.level && this.machineMesh) {
-      const machine = this.machineMesh;
-      if (machine.userData.canvas) {
-        const ctx = (machine.userData.canvas as HTMLCanvasElement).getContext('2d')!;
-        ctx.fillStyle = '#0c0f0a';
-        ctx.fillRect(0, 0, 512, 128);
-        ctx.fillStyle = this.status === 'ok' ? '#7be38a' : this.status === 'wrong' ? '#e37b7b' : '#e8dcc2';
-        ctx.font = '44px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(this.input.padEnd(this.level.answer.length, '·'), 256, 78);
-        (machine.userData.display as THREE.CanvasTexture).needsUpdate = true;
+    // 3D 字磚槽即時更新
+    for (let i = 0; i < this.answerTiles.length; i += 1) {
+      const tile = this.answerTiles[i];
+      const ch = this.input[i];
+      tile.visible = ch !== undefined;
+      if (ch) {
+        const mat = tile.material as THREE.MeshStandardMaterial;
+        mat.map = letterTexture(ch);
+        mat.emissiveIntensity = this.status === 'ok' ? 0.6 : this.status === 'wrong' ? 0.5 : 0.25;
+        mat.needsUpdate = true;
       }
     }
 

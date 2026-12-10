@@ -30,6 +30,7 @@ const JOY_R = 46;
 export default function GameView() {
   const hostRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<MuseumGame | null>(null);
+  const hiddenInputRef = useRef<HTMLInputElement>(null);
   const [ui, setUi] = useState<LevelUIState>(initialUI);
   const [save, setSave] = useState<SaveData>(() => loadSave());
   const [chapterIndex, setChapterIndex] = useState<number | null>(null);
@@ -53,6 +54,11 @@ export default function GameView() {
       gameRef.current = null;
     };
   }, []);
+
+  // 聚焦機器時喚起手機虛擬鍵盤（隱藏輸入框）
+  useEffect(() => {
+    if (ui.focused === 'machine') hiddenInputRef.current?.focus({ preventScroll: true });
+  }, [ui.focused]);
 
   const enterChapter = (index: number): void => {
     const def = CHAPTERS.find((c) => c.index === index);
@@ -104,6 +110,21 @@ export default function GameView() {
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
+      <input
+        ref={hiddenInputRef}
+        value={ui.input}
+        onChange={(e) => gameRef.current?.setAnswerText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') gameRef.current?.submitAnswer();
+        }}
+        inputMode="text"
+        autoCapitalize="characters"
+        autoCorrect="off"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label="answer"
+        style={{ position: 'absolute', bottom: 0, left: 0, width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+      />
 
       {/* 頂部狀態列 */}
       <div
@@ -165,66 +186,19 @@ export default function GameView() {
           <div style={{ fontSize: 13, opacity: 0.8, textAlign: 'center' }}>
             {ui.answerLabel}{ui.toolWallTitle ? ` · 工具牆：${ui.toolWallTitle}` : ''}
           </div>
-          <input
-            value={ui.input}
-            disabled={ui.focused !== 'machine'}
-            onChange={(e) => gameRef.current?.setAnswerText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') gameRef.current?.submitAnswer();
-            }}
-            inputMode="text"
-            autoCapitalize="characters"
-            autoCorrect="off"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="······"
-            style={{
-              fontFamily: 'monospace',
-              fontSize: 24,
-              letterSpacing: 6,
-              padding: '8px 16px',
-              border: '1px solid rgba(232,220,194,0.35)',
-              borderRadius: 6,
-              background: 'rgba(10,12,16,0.6)',
-              color: ui.status === 'ok' ? '#7be38a' : ui.status === 'wrong' ? '#e37b7b' : '#e8dcc2',
-              textAlign: 'center',
-              width: 'min(78vw, 320px)',
-              pointerEvents: 'auto',
-            }}
-          />
           <div style={{ fontSize: 13, opacity: 0.75, textAlign: 'center' }}>{ui.prompt}</div>
           {ui.hint && (
             <div style={{ fontSize: 13, color: '#d9a441', opacity: 0.9 }}>卡住了？轉頭看看玻璃後方的教學板</div>
           )}
 
-          {/* 行動按鈕（觸控裝置） */}
-          {IS_TOUCH && (
-            <div style={{ display: 'flex', gap: 10, marginTop: 4, pointerEvents: 'auto' }}>
-              {ui.focused === 'machine' && ui.status !== 'ok' && (
-                <>
-                  <button
-                    onClick={() => gameRef.current?.backspace()}
-                    style={btnStyle}
-                  >
-                    退格
-                  </button>
-                  <button
-                    onClick={() => gameRef.current?.submitAnswer()}
-                    style={{ ...btnStyle, background: '#2a3b2a', borderColor: '#4d7a4d' }}
-                  >
-                    提交
-                  </button>
-                </>
-              )}
-              {ui.doorOpen && (
-                <button
-                  onClick={() => gameRef.current?.advance()}
-                  style={{ ...btnStyle, background: '#2a343b', borderColor: '#46627a' }}
-                >
-                  進入下一關
-                </button>
-              )}
-            </div>
+          {/* 進入下一關（門開啟後） */}
+          {ui.doorOpen && (
+            <button
+              onClick={() => gameRef.current?.advance()}
+              style={{ ...btnStyle, background: '#2a343b', borderColor: '#46627a', pointerEvents: 'auto' }}
+            >
+              進入下一關
+            </button>
           )}
         </div>
       )}
