@@ -239,7 +239,7 @@ const chapter2: ChapterDef = {
       input: 'text',
       answer: 'FORUM',
       answerLabel: '下段金框單詞',
-      toolWall: { kind: 'brute26', title: '頻率柱＋窮舉板' },
+      toolWall: { kind: 'brute26', title: '頻率柱＋窮舉板', data: bruteForceCaesar(caesarEncrypt('FORUM', 4)) },
       payload: { shift: 4 },
       ciphertext: caesarEncrypt('FORUM', 4),
       wall: [

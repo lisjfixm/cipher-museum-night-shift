@@ -115,6 +115,26 @@ function send(method, params = {}) {
   });
   console.log('解題後：' + solved.result.value);
 
+  // 回大廳後輪流進入第二、第三關卡，確認無執行階段錯誤
+  await send('Runtime.evaluate', { expression: `[...document.querySelectorAll('button')].find(x=>x.textContent.includes('返回大廳'))?.click()` });
+  await sleep(1500);
+  const backDbg = await send('Runtime.evaluate', {
+    expression: `JSON.stringify({ buttons: [...document.querySelectorAll('button')].map(b => b.textContent.trim()), text: document.body.innerText.slice(0, 120) })`,
+    returnByValue: true,
+  });
+  console.log('回大廳後：' + backDbg.result.value);
+  for (const idx of [1, 2]) {
+    await send('Runtime.evaluate', { expression: `[...document.querySelectorAll('button')].find(x=>x.textContent.includes('返回大廳'))?.click()` });
+    await sleep(1200);
+    await send('Runtime.evaluate', { expression: `document.querySelectorAll('button')[${idx}]?.click()` });
+    await sleep(2500);
+    const chk = await send('Runtime.evaluate', {
+      expression: `JSON.stringify({ text: document.body.innerText.slice(0, 160), debug: window.__cipherGame?.debugState() })`,
+      returnByValue: true,
+    });
+    console.log(`關卡 ${idx + 1}：` + chk.result.value);
+  }
+
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(outPng, Buffer.from(shot.data, 'base64'));
 

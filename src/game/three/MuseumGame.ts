@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { ChapterDef, PuzzleLevel } from '../types';
 import { normalize } from '../crypto/cipher';
+import { drawToolWall } from '../data/toolData';
+import { sfx } from '../audio/sfx';
 
 export type MachineStatus = 'idle' | 'wrong' | 'ok';
 
@@ -17,6 +19,7 @@ export interface LevelUIState {
   toolWallTitle?: string;
   levelIndex: number;
   levelCount: number;
+  hint: boolean;
 }
 
 interface GameCallbacks {
@@ -75,6 +78,8 @@ export class MuseumGame {
   private focused: 'none' | 'machine' | 'door' | 'tool' = 'none';
   private wrongCount = 0;
   private idleTimer = 0;
+  private hintActive = false;
+  private hintSent = false;
   private doorOpen = false;
 
   private yaw = 0;
@@ -85,6 +90,7 @@ export class MuseumGame {
   private roomGroup: THREE.Group | null = null;
   private tower: THREE.Group | null = null;
   private doorMesh: THREE.Mesh | null = null;
+  private machineMesh: THREE.Mesh | null = null;
 
   constructor(container: HTMLElement, cb: GameCallbacks) {
     this.container = container;
@@ -152,6 +158,8 @@ export class MuseumGame {
       if (/^[a-zA-Z0-9]$/.test(e.key) && this.input.length < 24) {
         this.input += e.key.toUpperCase();
         this.idleTimer = 0;
+        this.hintActive = false;
+        sfx.key();
         this.pushUI();
       }
     }
@@ -169,7 +177,9 @@ export class MuseumGame {
     }
   };
 
-  private onClick = (): void => {
+  private onClick = (e: Event): void => {
+    // 點擊來自 HUD 按鈕等 DOM 元素時不做射線聚焦，避免蓋掉大廳狀態。
+    if (e.target !== this.renderer.domElement) return;
     try {
       if (document.pointerLockElement !== this.renderer.domElement) {
         const result = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
@@ -184,12 +194,13 @@ export class MuseumGame {
   private raycastInteractable(): void {
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hits = this.raycaster.intersectObjects(this.interactables, false);
+    const prev = this.focused;
     this.focused = 'none';
     if (hits.length > 0) {
       const kind = hits[0].object.userData.kind as 'machine' | 'door' | 'tool';
       this.focused = kind;
-      if (kind === 'machine') this.input = this.input;
     }
+    if (this.focused !== prev) sfx.click();
     this.pushUI();
   }
 
@@ -239,6 +250,9 @@ export class MuseumGame {
     this.status = 'idle';
     this.wrongCount = 0;
     this.doorOpen = false;
+    this.idleTimer = 0;
+    this.hintActive = false;
+    this.hintSent = false;
     this.clearRoom();
     this.buildChapterShell();
     this.buildBooth();
@@ -259,14 +273,39 @@ export class MuseumGame {
     board.position.set(0, 1.7, -BOOTH_D / 2 + 0.05);
     group.add(board);
 
-    // 密碼機
-    const machine = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.9, 0.5),
-      new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 }),
-    );
+    // 密碼機（依機器類型切換造型）
+    const machineMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 });
+    const machine = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.5), machineMat);
     machine.position.set(0, 0.7, -BOOTH_D / 2 + 0.55);
     machine.userData.kind = 'machine';
     group.add(machine);
+    this.machineMesh = machine;
+
+    if (this.level.machine === 'dial') {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.55, 0.06, 10, 24),
+        new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.4, metalness: 0.6 }),
+      );
+      ring.position.set(0, 0.75, -BOOTH_D / 2 + 0.82);
+      group.add(ring);
+    } else if (this.level.machine === 'bricks') {
+      for (let i = 0; i < 8; i += 1) {
+        const brick = new THREE.Mesh(
+          new THREE.BoxGeometry(0.2, 0.22, 0.18),
+          new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.7 }),
+        );
+        brick.position.set(-0.77 + i * 0.22, 0.78, -BOOTH_D / 2 + 0.82);
+        group.add(brick);
+      }
+    } else {
+      const roller = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.08, 1.8, 12),
+        new THREE.MeshStandardMaterial({ color: 0x555a62, roughness: 0.5, metalness: 0.5 }),
+      );
+      roller.rotation.z = Math.PI / 2;
+      roller.position.set(0, 1.15, -BOOTH_D / 2 + 0.55);
+      group.add(roller);
+    }
 
     // 放大的隱形命中盒，方便準星對準機器
     const proxy = new THREE.Mesh(
@@ -310,14 +349,22 @@ export class MuseumGame {
     right.position.x = BOOTH_W / 2;
     group.add(left, right);
 
-    // 工具牆
+    // 工具牆（繪製該關專用參考資料）
     if (this.level.toolWall) {
-      const toolTex = makeTextTexture(
-        [{ text: this.level.toolWall!.title, italic: [] }],
-        `#${p.accent.toString(16).padStart(6, '0')}`,
-      );
+      const toolCanvas = document.createElement('canvas');
+      toolCanvas.width = 1024;
+      toolCanvas.height = 640;
+      drawToolWall(toolCanvas, {
+        kind: this.level.toolWall.kind,
+        title: this.level.toolWall.title,
+        data: this.level.toolWall.data,
+        ciphertext: this.level.ciphertext,
+      });
+      const toolTex = new THREE.CanvasTexture(toolCanvas);
+      toolTex.anisotropy = 8;
+      toolTex.colorSpace = THREE.SRGBColorSpace;
       const tool = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.2, 1.4),
+        new THREE.PlaneGeometry(2.6, 1.7),
         new THREE.MeshStandardMaterial({ map: toolTex, roughness: 0.9 }),
       );
       tool.rotation.y = Math.PI / 2;
@@ -368,10 +415,12 @@ export class MuseumGame {
     if (normalize(this.input) === normalize(this.level.answer)) {
       this.status = 'ok';
       this.doorOpen = true;
+      sfx.ok();
       this.cb.onSolved(this.level.id, this.chapter!.index, this.levelIndex, this.level.answer);
     } else {
       this.status = 'wrong';
       this.wrongCount += 1;
+      sfx.error();
     }
     this.pushUI();
   }
@@ -379,6 +428,7 @@ export class MuseumGame {
   advance(): void {
     if (!this.chapter) return;
     if (this.levelIndex + 1 < this.chapter.levels.length) {
+      sfx.door();
       this.loadLevel(this.levelIndex + 1);
     }
   }
@@ -406,6 +456,7 @@ export class MuseumGame {
       toolWallTitle: this.level.toolWall?.title,
       levelIndex: this.levelIndex,
       levelCount: this.chapter.levels.length,
+      hint: this.hintActive,
     });
   }
 
@@ -436,12 +487,31 @@ export class MuseumGame {
 
     if (this.tower) {
       this.tower.rotation.y += dt * 0.4;
+      if (this.hintActive) {
+        const pulse = 0.5 + Math.sin(performance.now() * 0.006) * 0.3;
+        this.tower.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mat = obj.material as THREE.MeshStandardMaterial;
+            if (mat.emissive) mat.emissiveIntensity = pulse;
+          }
+        });
+      }
+    }
+
+    // 閒置 90 秒觸發教學板引導
+    if (!this.hintActive && this.status === 'idle' && this.idleTimer > 90) {
+      this.hintActive = true;
+      if (!this.hintSent) {
+        this.hintSent = true;
+        sfx.hint();
+      }
+      this.pushUI();
     }
 
     // 機器顯示板即時更新
-    if (this.level) {
-      const machine = this.interactables.find((o) => o.userData.kind === 'machine') as THREE.Mesh | undefined;
-      if (machine?.userData.canvas) {
+    if (this.level && this.machineMesh) {
+      const machine = this.machineMesh;
+      if (machine.userData.canvas) {
         const ctx = (machine.userData.canvas as HTMLCanvasElement).getContext('2d')!;
         ctx.fillStyle = '#0c0f0a';
         ctx.fillRect(0, 0, 512, 128);

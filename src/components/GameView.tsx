@@ -16,6 +16,7 @@ const initialUI: LevelUIState = {
   toolWallTitle: undefined,
   levelIndex: 0,
   levelCount: 0,
+  hint: false,
 };
 
 export default function GameView() {
@@ -49,7 +50,7 @@ export default function GameView() {
 
   const backToLobby = (): void => {
     setChapterIndex(null);
-    setUi(initialUI);
+    setUi({ ...initialUI });
   };
 
   return (
@@ -130,6 +131,9 @@ export default function GameView() {
             {ui.input || '······'}
           </div>
           <div style={{ fontSize: 13, opacity: 0.75 }}>{ui.prompt}</div>
+          {ui.hint && (
+            <div style={{ fontSize: 13, color: '#d9a441', opacity: 0.9 }}>卡住了？轉頭看看玻璃後方的教學板</div>
+          )}
         </div>
       )}
 
