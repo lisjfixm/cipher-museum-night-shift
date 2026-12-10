@@ -1,0 +1,471 @@
+import * as THREE from 'three';
+import type { ChapterDef, PuzzleLevel } from '../types';
+import { normalize } from '../crypto/cipher';
+
+export type MachineStatus = 'idle' | 'wrong' | 'ok';
+
+export interface LevelUIState {
+  screen: 'lobby' | 'level';
+  chapterName: string;
+  chapterSubtitle: string;
+  levelId: string;
+  levelTitle: string;
+  answerLabel: string;
+  input: string;
+  status: MachineStatus;
+  prompt: string;
+  toolWallTitle?: string;
+  levelIndex: number;
+  levelCount: number;
+}
+
+interface GameCallbacks {
+  onUI: (state: LevelUIState) => void;
+  onSolved: (levelId: string, chapter: number, levelIndex: number, answer: string) => void;
+}
+
+const BOOTH_W = 6;
+const BOOTH_D = 6;
+const WALL_H = 3.2;
+
+function makeTextTexture(lines: { text: string; italic: number[] }[], accent: string, width = 1024, height = 512): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#14100b';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#e8dcc2';
+  ctx.font = '34px "Noto Sans TC", monospace';
+  ctx.textBaseline = 'middle';
+  const lineHeight = Math.min(56, height / (lines.length + 1));
+  lines.forEach((line, i) => {
+    const y = lineHeight * (i + 1);
+    let x = 60;
+    const chars = line.text.split('');
+    chars.forEach((ch, idx) => {
+      const isMarked = line.italic.includes(idx);
+      ctx.fillStyle = isMarked ? accent : '#e8dcc2';
+      ctx.font = isMarked ? 'italic 700 34px "Noto Sans TC", monospace' : '34px "Noto Sans TC", monospace';
+      ctx.fillText(ch, x, y);
+      x += ctx.measureText(ch).width + 2;
+    });
+  });
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export class MuseumGame {
+  private container: HTMLElement;
+  private cb: GameCallbacks;
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private clock = new THREE.Clock();
+  private raf = 0;
+  private disposables: { dispose(): void }[] = [];
+
+  private chapter: ChapterDef | null = null;
+  private levelIndex = 0;
+  private level: PuzzleLevel | null = null;
+  private input = '';
+  private status: MachineStatus = 'idle';
+  private focused: 'none' | 'machine' | 'door' | 'tool' = 'none';
+  private wrongCount = 0;
+  private idleTimer = 0;
+  private doorOpen = false;
+
+  private yaw = 0;
+  private pitch = -0.1;
+  private keys = new Set<string>();
+  private raycaster = new THREE.Raycaster();
+  private interactables: THREE.Object3D[] = [];
+  private roomGroup: THREE.Group | null = null;
+  private tower: THREE.Group | null = null;
+  private doorMesh: THREE.Mesh | null = null;
+
+  constructor(container: HTMLElement, cb: GameCallbacks) {
+    this.container = container;
+    this.cb = cb;
+    (window as unknown as Record<string, unknown>).__cipherGame = this;
+    this.initRenderer();
+    this.bindEvents();
+  }
+
+  debugState(): { focused: string; input: string; interactables: number; status: MachineStatus } {
+    return { focused: this.focused, input: this.input, interactables: this.interactables.length, status: this.status };
+  }
+
+  private initRenderer(): void {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(70, this.container.clientWidth / this.container.clientHeight, 0.1, 100);
+    this.camera.position.set(0, 1.6, 1.5);
+
+    const ambient = new THREE.AmbientLight(0x8899aa, 0.95);
+    const main = new THREE.PointLight(0xffe6b0, 1.8, 18);
+    main.position.set(0, 2.6, -1);
+    this.scene.add(ambient, main);
+
+    window.addEventListener('resize', this.onResize);
+    this.loop();
+  }
+
+  private onResize = (): void => {
+    if (!this.renderer) return;
+    this.camera.aspect = this.container.clientWidth / this.container.clientHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('mousemove', this.onMouseMove);
+    this.renderer.domElement.addEventListener('click', this.onClick);
+    document.addEventListener('click', this.onClick);
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    this.keys.add(e.code);
+    if (this.focused === 'door' && this.doorOpen && e.key === 'Enter') {
+      this.advance();
+      return;
+    }
+    if (this.focused === 'machine') {
+      if (e.key === 'Enter') {
+        this.submit();
+        return;
+      }
+      if (e.key === 'Backspace') {
+        this.input = this.input.slice(0, -1);
+        this.pushUI();
+        return;
+      }
+      if (/^[a-zA-Z0-9]$/.test(e.key) && this.input.length < 24) {
+        this.input += e.key.toUpperCase();
+        this.idleTimer = 0;
+        this.pushUI();
+      }
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private onMouseMove = (e: MouseEvent): void => {
+    if (document.pointerLockElement) {
+      this.yaw -= e.movementX * 0.0022;
+      this.pitch -= e.movementY * 0.0022;
+      this.pitch = Math.max(-0.9, Math.min(0.9, this.pitch));
+    }
+  };
+
+  private onClick = (): void => {
+    try {
+      if (document.pointerLockElement !== this.renderer.domElement) {
+        const result = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+        result?.catch?.(() => undefined);
+      }
+    } catch {
+      // 無指標鎖環境（headless 或不支援）直接忽略。
+    }
+    this.raycastInteractable();
+  };
+
+  private raycastInteractable(): void {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const hits = this.raycaster.intersectObjects(this.interactables, false);
+    this.focused = 'none';
+    if (hits.length > 0) {
+      const kind = hits[0].object.userData.kind as 'machine' | 'door' | 'tool';
+      this.focused = kind;
+      if (kind === 'machine') this.input = this.input;
+    }
+    this.pushUI();
+  }
+
+  startChapter(chapter: ChapterDef): void {
+    this.chapter = chapter;
+    this.levelIndex = 0;
+    this.clearRoom();
+    this.buildChapterShell();
+    this.loadLevel(0);
+  }
+
+  private buildChapterShell(): void {
+    if (!this.chapter) return;
+    const p = this.chapter.palette;
+    this.scene.fog = new THREE.Fog(p.fog, 6, 22);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOOTH_W, BOOTH_D),
+      new THREE.MeshStandardMaterial({ color: p.floor, roughness: 0.9 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    this.roomGroup?.add(floor);
+  }
+
+  private clearRoom(): void {
+    if (this.roomGroup) {
+      this.scene.remove(this.roomGroup);
+      this.roomGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          const mat = obj.material as THREE.Material | THREE.Material[];
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat.dispose();
+        }
+      });
+    }
+    this.interactables = [];
+    this.roomGroup = new THREE.Group();
+    this.scene.add(this.roomGroup);
+  }
+
+  private loadLevel(index: number): void {
+    if (!this.chapter) return;
+    this.levelIndex = index;
+    this.level = this.chapter.levels[index];
+    this.input = '';
+    this.status = 'idle';
+    this.wrongCount = 0;
+    this.doorOpen = false;
+    this.clearRoom();
+    this.buildChapterShell();
+    this.buildBooth();
+    this.pushUI();
+  }
+
+  private buildBooth(): void {
+    if (!this.chapter || !this.level) return;
+    const p = this.chapter.palette;
+    const group = this.roomGroup!;
+
+    // 題目牆（正前方）
+    const wallTex = makeTextTexture(this.level.wall, `#${p.accent.toString(16).padStart(6, '0')}`);
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.4, 2.3),
+      new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.85 }),
+    );
+    board.position.set(0, 1.7, -BOOTH_D / 2 + 0.05);
+    group.add(board);
+
+    // 密碼機
+    const machine = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.9, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 }),
+    );
+    machine.position.set(0, 0.7, -BOOTH_D / 2 + 0.55);
+    machine.userData.kind = 'machine';
+    group.add(machine);
+
+    // 放大的隱形命中盒，方便準星對準機器
+    const proxy = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 1.8, 1.2),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    proxy.position.copy(machine.position);
+    proxy.userData.kind = 'machine';
+    group.add(proxy);
+    this.interactables.push(proxy);
+
+    // 機器顯示板
+    const dispCanvas = document.createElement('canvas');
+    dispCanvas.width = 512;
+    dispCanvas.height = 128;
+    const dispTex = new THREE.CanvasTexture(dispCanvas);
+    const display = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 0.48),
+      new THREE.MeshBasicMaterial({ map: dispTex }),
+    );
+    display.position.set(0, 0.78, -BOOTH_D / 2 + 0.81);
+    group.add(display);
+    machine.userData.display = dispTex;
+    machine.userData.canvas = dispCanvas;
+
+    // 後牆玻璃
+    const glass = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOOTH_W, WALL_H),
+      new THREE.MeshStandardMaterial({ color: 0x9fc6d8, transparent: true, opacity: 0.16, roughness: 0.1, metalness: 0.1 }),
+    );
+    glass.position.set(0, WALL_H / 2, BOOTH_D / 2);
+    group.add(glass);
+
+    // 側牆
+    const sideMat = new THREE.MeshStandardMaterial({ color: p.wall, roughness: 0.95 });
+    const left = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_D, WALL_H), sideMat);
+    left.rotation.y = Math.PI / 2;
+    left.position.set(-BOOTH_W / 2, WALL_H / 2, 0);
+    const right = left.clone();
+    right.rotation.y = -Math.PI / 2;
+    right.position.x = BOOTH_W / 2;
+    group.add(left, right);
+
+    // 工具牆
+    if (this.level.toolWall) {
+      const toolTex = makeTextTexture(
+        [{ text: this.level.toolWall!.title, italic: [] }],
+        `#${p.accent.toString(16).padStart(6, '0')}`,
+      );
+      const tool = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.2, 1.4),
+        new THREE.MeshStandardMaterial({ map: toolTex, roughness: 0.9 }),
+      );
+      tool.rotation.y = Math.PI / 2;
+      tool.position.set(-BOOTH_W / 2 + 0.05, 1.6, 0);
+      tool.userData.kind = 'tool';
+      group.add(tool);
+      this.interactables.push(tool);
+    }
+
+    // 出口門（右側）
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 2.2, 1.2),
+      new THREE.MeshStandardMaterial({ color: 0x4a3b22, roughness: 0.7 }),
+    );
+    door.position.set(BOOTH_W / 2 - 0.06, 1.1, -1.2);
+    door.userData.kind = 'door';
+    group.add(door);
+    const doorProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 2.4, 1.6),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    doorProxy.position.copy(door.position);
+    doorProxy.userData.kind = 'door';
+    group.add(doorProxy);
+    this.doorMesh = door;
+    this.interactables.push(doorProxy);
+
+    // 中央教學塔（玻璃外）
+    this.tower = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.5, 0.65, 2.2, 20),
+      new THREE.MeshStandardMaterial({ color: p.wall, emissive: p.accent, emissiveIntensity: 0.25, roughness: 0.6 }),
+    );
+    core.position.y = 1.4;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.8, 0.05, 10, 32),
+      new THREE.MeshStandardMaterial({ color: p.accent, emissive: p.accent, emissiveIntensity: 0.6 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 1.6;
+    this.tower.add(core, ring);
+    this.tower.position.set(0, 0, BOOTH_D / 2 + 2.2);
+    group.add(this.tower);
+  }
+
+  private submit(): void {
+    if (!this.level) return;
+    if (normalize(this.input) === normalize(this.level.answer)) {
+      this.status = 'ok';
+      this.doorOpen = true;
+      this.cb.onSolved(this.level.id, this.chapter!.index, this.levelIndex, this.level.answer);
+    } else {
+      this.status = 'wrong';
+      this.wrongCount += 1;
+    }
+    this.pushUI();
+  }
+
+  advance(): void {
+    if (!this.chapter) return;
+    if (this.levelIndex + 1 < this.chapter.levels.length) {
+      this.loadLevel(this.levelIndex + 1);
+    }
+  }
+
+  private pushUI(): void {
+    if (!this.level || !this.chapter) return;
+    const prompt =
+      this.focused === 'machine'
+        ? '打字輸入答案，Enter 提交'
+        : this.focused === 'door' && this.doorOpen
+          ? 'Enter 進入下一關'
+          : this.focused === 'tool'
+            ? '檢視工具牆'
+            : '看向機器並點擊聚焦';
+    this.cb.onUI({
+      screen: 'level',
+      chapterName: this.chapter.name,
+      chapterSubtitle: this.chapter.subtitle,
+      levelId: this.level.id,
+      levelTitle: this.level.title,
+      answerLabel: this.level.answerLabel,
+      input: this.input,
+      status: this.status,
+      prompt,
+      toolWallTitle: this.level.toolWall?.title,
+      levelIndex: this.levelIndex,
+      levelCount: this.chapter.levels.length,
+    });
+  }
+
+  private loop = (): void => {
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = this.clock.getDelta();
+    this.idleTimer += dt;
+
+    // 移動
+    const speed = 2.4 * dt;
+    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const move = new THREE.Vector3();
+    if (this.keys.has('KeyW')) move.add(forward);
+    if (this.keys.has('KeyS')) move.sub(forward);
+    if (this.keys.has('KeyD')) move.add(right);
+    if (this.keys.has('KeyA')) move.sub(right);
+    if (move.lengthSq() > 0) {
+      move.normalize().multiplyScalar(speed);
+      this.camera.position.add(move);
+      this.camera.position.x = Math.max(-2.4, Math.min(2.4, this.camera.position.x));
+      this.camera.position.z = Math.max(-2.4, Math.min(2.4, this.camera.position.z));
+      this.idleTimer = 0;
+    }
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = this.yaw;
+    this.camera.rotation.x = this.pitch;
+
+    if (this.tower) {
+      this.tower.rotation.y += dt * 0.4;
+    }
+
+    // 機器顯示板即時更新
+    if (this.level) {
+      const machine = this.interactables.find((o) => o.userData.kind === 'machine') as THREE.Mesh | undefined;
+      if (machine?.userData.canvas) {
+        const ctx = (machine.userData.canvas as HTMLCanvasElement).getContext('2d')!;
+        ctx.fillStyle = '#0c0f0a';
+        ctx.fillRect(0, 0, 512, 128);
+        ctx.fillStyle = this.status === 'ok' ? '#7be38a' : this.status === 'wrong' ? '#e37b7b' : '#e8dcc2';
+        ctx.font = '44px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(this.input.padEnd(this.level.answer.length, '·'), 256, 78);
+        (machine.userData.display as THREE.CanvasTexture).needsUpdate = true;
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('click', this.onClick);
+    this.renderer.domElement.removeEventListener('click', this.onClick);
+    this.clearRoom();
+    this.renderer.dispose();
+    this.container.removeChild(this.renderer.domElement);
+  }
+}
