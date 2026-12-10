@@ -20,6 +20,8 @@ export interface LevelUIState {
   levelIndex: number;
   levelCount: number;
   hint: boolean;
+  focused: 'none' | 'machine' | 'door' | 'tool';
+  doorOpen: boolean;
 }
 
 interface GameCallbacks {
@@ -92,6 +94,15 @@ export class MuseumGame {
   private doorMesh: THREE.Mesh | null = null;
   private machineMesh: THREE.Mesh | null = null;
 
+  // 觸控狀態
+  private moveAxis = { x: 0, z: 0 };
+  private joyPointerId: number | null = null;
+  private joyOrigin = { x: 0, y: 0 };
+  private lookPointerId: number | null = null;
+  private lastLook = { x: 0, y: 0 };
+  private tapStart = { x: 0, y: 0, t: 0 };
+  private lastTouchTapAt = -1000;
+
   constructor(container: HTMLElement, cb: GameCallbacks) {
     this.container = container;
     this.cb = cb;
@@ -136,10 +147,102 @@ export class MuseumGame {
     window.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
     this.renderer.domElement.addEventListener('click', this.onClick);
-    document.addEventListener('click', this.onClick);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.onPointerUp);
+    this.renderer.domElement.style.touchAction = 'none';
   }
 
+  // ---- 觸控介面（供 React 虛擬搖桿／拖曳視角呼叫）----
+
+  /** 設定移動軸：x 右側為正、z 前方為正，範圍 -1～1。 */
+  setMoveAxis(x: number, z: number): void {
+    this.moveAxis.x = Math.max(-1, Math.min(1, x));
+    this.moveAxis.z = Math.max(-1, Math.min(1, z));
+  }
+
+  /** 觸控點擊聚焦／互動。 */
+  focusTap(): void {
+    this.raycastInteractable();
+  }
+
+  /** 由虛擬鍵盤寫入答案（過濾為字母數字、轉大寫）。 */
+  setAnswerText(raw: string): void {
+    const next = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+    this.input = next;
+    this.idleTimer = 0;
+    this.hintActive = false;
+    sfx.key();
+    this.pushUI();
+  }
+
+  submitAnswer(): void {
+    this.submit();
+  }
+
+  backspace(): void {
+    this.input = this.input.slice(0, -1);
+    this.pushUI();
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    if (e.pointerType !== 'touch') return;
+    if (relX < rect.width * 0.45 && this.joyPointerId === null) {
+      this.joyPointerId = e.pointerId;
+      this.joyOrigin = { x: e.clientX, y: e.clientY };
+      this.moveAxis = { x: 0, z: 0 };
+    } else if (this.lookPointerId === null) {
+      this.lookPointerId = e.pointerId;
+      this.lastLook = { x: e.clientX, y: e.clientY };
+    }
+    if (e.pointerId === this.lookPointerId) {
+      this.tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch') return;
+    if (e.pointerId === this.joyPointerId) {
+      const dx = e.clientX - this.joyOrigin.x;
+      const dy = e.clientY - this.joyOrigin.y;
+      const radius = 52;
+      const len = Math.hypot(dx, dy);
+      const scale = len > radius ? radius / len : 1;
+      this.moveAxis.x = (dx * scale) / radius;
+      this.moveAxis.z = (-dy * scale) / radius;
+    } else if (e.pointerId === this.lookPointerId) {
+      const dx = e.clientX - this.lastLook.x;
+      const dy = e.clientY - this.lastLook.y;
+      this.lastLook = { x: e.clientX, y: e.clientY };
+      this.yaw -= dx * 0.0042;
+      this.pitch -= dy * 0.0042;
+      this.pitch = Math.max(-0.9, Math.min(0.9, this.pitch));
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch') return;
+    const moved = Math.hypot(e.clientX - this.tapStart.x, e.clientY - this.tapStart.y);
+    const quick = performance.now() - this.tapStart.t < 350;
+    if (e.pointerId === this.joyPointerId) {
+      this.joyPointerId = null;
+      this.moveAxis = { x: 0, z: 0 };
+    }
+    if (e.pointerId === this.lookPointerId) {
+      this.lookPointerId = null;
+    }
+    if (moved < 12 && quick) {
+      this.lastTouchTapAt = performance.now();
+      this.raycastInteractable();
+    }
+  };
+
   private onKeyDown = (e: KeyboardEvent): void => {
+    // 焦點在 DOM 輸入框時，改由輸入框 onChange 處理，避免重複入字。
+    if (document.activeElement instanceof HTMLInputElement) return;
     this.keys.add(e.code);
     if (this.focused === 'door' && this.doorOpen && e.key === 'Enter') {
       this.advance();
@@ -180,6 +283,8 @@ export class MuseumGame {
   private onClick = (e: Event): void => {
     // 點擊來自 HUD 按鈕等 DOM 元素時不做射線聚焦，避免蓋掉大廳狀態。
     if (e.target !== this.renderer.domElement) return;
+    // 觸控的點選已由 pointerup 處理，避免合成 click 重複觸發。
+    if (e instanceof MouseEvent && performance.now() - this.lastTouchTapAt < 600) return;
     try {
       if (document.pointerLockElement !== this.renderer.domElement) {
         const result = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
@@ -202,6 +307,20 @@ export class MuseumGame {
     }
     if (this.focused !== prev) sfx.click();
     this.pushUI();
+  }
+
+  returnToLobby(): void {
+    this.chapter = null;
+    this.level = null;
+    this.focused = 'none';
+    this.input = '';
+    this.status = 'idle';
+    this.doorOpen = false;
+    this.keys.clear();
+    this.moveAxis = { x: 0, z: 0 };
+    this.joyPointerId = null;
+    this.lookPointerId = null;
+    this.clearRoom();
   }
 
   startChapter(chapter: ChapterDef): void {
@@ -457,6 +576,8 @@ export class MuseumGame {
       levelIndex: this.levelIndex,
       levelCount: this.chapter.levels.length,
       hint: this.hintActive,
+      focused: this.focused,
+      doorOpen: this.doorOpen,
     });
   }
 
@@ -465,17 +586,18 @@ export class MuseumGame {
     const dt = this.clock.getDelta();
     this.idleTimer += dt;
 
-    // 移動
+    // 移動（鍵盤 WASD 或觸控搖桿軸）
     const speed = 2.4 * dt;
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const move = new THREE.Vector3();
-    if (this.keys.has('KeyW')) move.add(forward);
-    if (this.keys.has('KeyS')) move.sub(forward);
-    if (this.keys.has('KeyD')) move.add(right);
-    if (this.keys.has('KeyA')) move.sub(right);
-    if (move.lengthSq() > 0) {
-      move.normalize().multiplyScalar(speed);
+    if (this.keys.has('KeyW') || this.moveAxis.z > 0) move.add(forward);
+    if (this.keys.has('KeyS') || this.moveAxis.z < 0) move.sub(forward);
+    if (this.keys.has('KeyD') || this.moveAxis.x > 0) move.add(right);
+    if (this.keys.has('KeyA') || this.moveAxis.x < 0) move.sub(right);
+    const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
+    if (axisMag > 0.05) {
+      move.normalize().multiplyScalar(speed * Math.min(1, axisMag));
       this.camera.position.add(move);
       this.camera.position.x = Math.max(-2.4, Math.min(2.4, this.camera.position.x));
       this.camera.position.z = Math.max(-2.4, Math.min(2.4, this.camera.position.z));
@@ -532,8 +654,11 @@ export class MuseumGame {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
-    document.removeEventListener('click', this.onClick);
     this.renderer.domElement.removeEventListener('click', this.onClick);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.onPointerUp);
     this.clearRoom();
     this.renderer.dispose();
     this.container.removeChild(this.renderer.domElement);
