@@ -634,6 +634,8 @@ export function makePuzzleWallTexture(
     blueprint: ['#0e1828', '#09111d'],
     vaultGold: ['#1d180f', '#100d07'],
     observatoryBlue: ['#0a172e', '#050b18'],
+    teletypeGreen: ['#0a1d17', '#05100d'],
+    quantumViolet: ['#160c24', '#0b0514'],
   };
   const [c0, c1] = bgMap[theme];
   const grad = ctx.createLinearGradient(0, 0, 0, height);
@@ -641,6 +643,45 @@ export function makePuzzleWallTexture(
   grad.addColorStop(1, c1);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
+
+  // 冷戰電傳綠底示波掃描紋
+  if (theme === 'teletypeGreen') {
+    ctx.strokeStyle = 'rgba(56, 217, 169, 0.08)';
+    ctx.lineWidth = 1;
+    for (let y = 32; y < height - 24; y += 18) {
+      ctx.beginPath();
+      ctx.moveTo(28, y);
+      ctx.lineTo(width - 28, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(56, 217, 169, 0.14)';
+    ctx.beginPath();
+    for (let x = 36; x <= width - 36; x += 12) {
+      const wy = height * 0.52 + Math.sin(x * 0.025) * 42 + Math.cos(x * 0.07) * 14;
+      if (x === 36) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+  }
+
+  // 量子紫晶六角晶格網紋
+  if (theme === 'quantumViolet') {
+    const cx = width * 0.5;
+    const cy = height * 0.52;
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.11)';
+    ctx.lineWidth = 1.3;
+    for (const r of [120, 220, 340, 460]) {
+      ctx.beginPath();
+      for (let k = 0; k <= 6; k += 1) {
+        const ang = (k / 6) * Math.PI * 2;
+        const hx = cx + Math.cos(ang) * r;
+        const hy = cy + Math.sin(ang) * r;
+        if (k === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.stroke();
+    }
+  }
 
   // 藍圖網格
   if (theme === 'blueprint') {
@@ -954,6 +995,14 @@ const GRAND_HALL_INTROS: Record<number, [string, string]> = {
   6: [
     '自最高層觀星玻璃廊道俯瞰整座下沉大廳，羅塞塔碑與星象塔在午夜藍光中盡收眼底。',
     '本觀測翼樓專研矩陣換位、雙字母方陣與星圖座標密碼，以幾何秩序編織終極夜班謎題。',
+  ],
+  7: [
+    '冷戰時期地下電傳截聽室以綠色示波光影照亮整座下沉大廳，銅軸穿孔紙帶日夜運轉不停。',
+    '此展翼重現自動滾動密鑰流、鮑多五位元穿孔電碼與高階二分法加密的通訊角力史。',
+  ],
+  8: [
+    '博物館最深處的量子光學殿堂懸浮著紫水晶晶格，與中庭星盤遙遙共鳴出跨越世紀的秩序之美。',
+    '本最終密室匯聚二階希爾線性矩陣、非對稱質數金鑰與多層複合封印，靜候萬象館長揭曉真章。',
   ],
 };
 

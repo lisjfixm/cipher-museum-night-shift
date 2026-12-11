@@ -2,11 +2,15 @@ import {
   a1z26Encrypt,
   affineEncrypt,
   atbashTransform,
+  autokeyEncrypt,
   baconianEncrypt,
+  baudotEncrypt,
+  bifidEncrypt,
   caesarEncrypt,
   encodeMorse,
   hexXorEncrypt,
   keywordTable,
+  nihilistEncrypt,
   railFenceEncrypt,
   substitutionEncrypt,
   vigenereEncrypt,
@@ -26,6 +30,10 @@ export const ALL_CHALLENGE_ALGOS: readonly ChallengeAlgo[] = [
   'columnar',
   'tapcode',
   'xor',
+  'bifid',
+  'autokey',
+  'baudot',
+  'nihilist',
 ];
 
 const WORD_BANK: Record<'easy' | 'medium' | 'hard', string[]> = {
@@ -37,6 +45,8 @@ const WORD_BANK: Record<'easy' | 'medium' | 'hard', string[]> = {
 const VIG_KEYS = ['KEY', 'OWL', 'LOCK', 'DARK', 'MOON', 'SEAL', 'TIME'];
 const SUB_KEYS = ['CIPHER', 'MUSEUM', 'VAULT', 'NIGHT', 'CLOCK'];
 const COL_KEYS = ['KEY', 'STAR', 'DOME', 'LOCK', 'ARCH'];
+const BIFID_KEYS = ['', 'STAR', 'PRISM', 'ORBIT', 'CROWN'];
+const NIHILIST_KEYS = ['KEY', 'RAY', 'ARC', 'STAR'];
 const XOR_KEYS = [0x20, 0x0f, 0x15, 0x2a, 0x33];
 
 const TAP_CODE_GRID = 'ABCDEFGHIJLMNOPQRSTUVWXYZ'; // 標準 5×5 敲擊方陣（C/K 共用 1-3，完整保留 J）
@@ -277,6 +287,67 @@ export function generateChallenge(
         clue: `XOR 密鑰：${hexKey}（共 ${word.length} 位元組）`,
         answer: word,
         hint: `將每個十六進位碼與 ${hexKey} 再次執行 XOR 即可還原，首字母為 ${word[0]}。`,
+      };
+    }
+    case 'bifid': {
+      const bKey = difficulty === 'easy' ? '' : pick(BIFID_KEYS);
+      const ciphertext = bifidEncrypt(word, bKey);
+      return {
+        id,
+        algo,
+        algoName: '比菲德二分',
+        difficulty,
+        prompt: bKey
+          ? `請使用密鑰「${bKey}」建立 5×5 方陣（I/J 共格），解開以下 Bifid 二分密文：`
+          : '請使用標準 5×5 方陣（I/J 共格），解開以下 Bifid 二分密文：',
+        ciphertext,
+        clue: bKey ? `方陣密鑰：${bKey}（長度 ${word.length}）` : `標準方陣（長度 ${word.length}）`,
+        answer: word,
+        hint: `將每字的座標拆為總長 ${word.length * 2} 數列，對半配對為 (列, 欄)，首兩字為 ${word.slice(0, 2)}。`,
+      };
+    }
+    case 'autokey': {
+      const primer = pick(VIG_KEYS);
+      const ciphertext = autokeyEncrypt(word, primer);
+      return {
+        id,
+        algo,
+        algoName: '自動密鑰流',
+        difficulty,
+        prompt: `請以前導詞「${primer}」啟動 Autokey 滾動流解密：`,
+        ciphertext,
+        clue: `前導詞 Primer：${primer}`,
+        answer: word,
+        hint: `前 ${primer.length} 字由 ${primer} 解出，接著以剛解出的字母接續解密，開頭為 ${word.slice(0, 2)}。`,
+      };
+    }
+    case 'baudot': {
+      const ciphertext = baudotEncrypt(word);
+      return {
+        id,
+        algo,
+        algoName: 'Baudot 穿孔碼',
+        difficulty,
+        prompt: '截獲一段五軌電傳穿孔二進位電文（A=00001..Z=11010），請解碼為英文單詞：',
+        ciphertext,
+        clue: `共 ${word.length} 組 5 位元編碼`,
+        answer: word,
+        hint: `每組 5 位元轉為 1–26 序號對應 A–Z，首字母為 ${word[0]}。`,
+      };
+    }
+    case 'nihilist': {
+      const addKey = pick(NIHILIST_KEYS);
+      const ciphertext = nihilistEncrypt(word, '', addKey);
+      return {
+        id,
+        algo,
+        algoName: '虛無主義座標和',
+        difficulty,
+        prompt: `以下數列由標準 5×5 座標加上循環加數密鑰「${addKey}」構成，請還原原單詞：`,
+        ciphertext,
+        clue: `加數密鑰：${addKey}（I/J 共格）`,
+        answer: word,
+        hint: `依序減去 ${addKey} 的 5×5 雙位座標值再反查方陣，首字母為 ${word[0]}。`,
       };
     }
   }

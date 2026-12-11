@@ -94,7 +94,7 @@ async function evalJson(expr) {
 
   const lobby = await evalJson(`{ title: document.title, chapters: document.querySelectorAll('.cm-chapter-card').length, canvas: !!document.querySelector('canvas') }`);
   console.log('大廳檢查：', lobby);
-  if (lobby.chapters !== 4 || !lobby.canvas) throw new Error('大廳章節數或 Canvas 異常');
+  if (lobby.chapters !== 8 || !lobby.canvas) throw new Error('大廳章節數或 Canvas 異常');
   await shot('01-lobby');
 
   // 進入第 1 章（打字機）
@@ -123,14 +123,14 @@ async function evalJson(expr) {
   await shot('03-workbench-solved');
 
   // 返回大廳並依序進入第 2、3、4 章截圖驗證全部精雕 3D 密碼機
-  for (const [chIdx, shotName] of [[1, '04-chapter2-dial'], [2, '05-chapter3-bricks'], [3, '06-chapter4-rotor']]) {
+  for (const chIdx of [1, 2, 3, 4, 5, 6, 7]) {
     await send('Runtime.evaluate', { expression: `[...document.querySelectorAll('button')].find(b => b.title === '返回博物館大廳')?.click()` });
     await sleep(800);
     await send('Runtime.evaluate', { expression: `document.querySelectorAll('.cm-chapter-card')[${chIdx}]?.click()` });
     await sleep(1800);
     const dbg = await evalJson(`window.__cipherGame?.debugState()`);
     console.log(`第 ${chIdx + 1} 章狀態：`, dbg);
-    await shot(shotName);
+    await shot(`06-chapter${chIdx + 1}`);
   }
 
   // 開啟星圖／挑戰／典藏彈窗

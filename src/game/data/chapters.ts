@@ -1,4 +1,5 @@
 import { CHAPTER_6 } from './chapters_ch6';
+import { CHAPTER_7, CHAPTER_8 } from './chapters_ch7_8';
 import {
   a1z26Encrypt,
   affineEncrypt,
@@ -982,7 +983,7 @@ const chapter5: ChapterDef = {
   ],
 };
 
-export const CHAPTERS: ChapterDef[] = [chapter1, chapter2, chapter3, chapter4, chapter5, CHAPTER_6];
+export const CHAPTERS: ChapterDef[] = [chapter1, chapter2, chapter3, chapter4, chapter5, CHAPTER_6, CHAPTER_7, CHAPTER_8];
 
 
 export function getChapter(index: number): ChapterDef {

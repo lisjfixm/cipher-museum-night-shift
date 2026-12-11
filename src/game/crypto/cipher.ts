@@ -657,6 +657,266 @@ export function playfairDecrypt(ciphertext: string, key: string): string {
   return out;
 }
 
+/** 比菲德二分分數密碼加密（Bifid Cipher，5×5 I/J 合併方陣，全篇週期拆分座標後橫向重組）。 */
+export function bifidEncrypt(plaintext: string, key = ''): string {
+  const grid = buildPlayfairGrid(key);
+  const clean = plaintext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  if (!clean) return '';
+
+  const rows: number[] = [];
+  const cols: number[] = [];
+  for (const ch of clean) {
+    const idx = grid.indexOf(ch);
+    if (idx < 0) continue;
+    rows.push(Math.floor(idx / 5));
+    cols.push(idx % 5);
+  }
+  const combined = [...rows, ...cols];
+  let out = '';
+  for (let i = 0; i + 1 < combined.length; i += 2) {
+    out += grid[combined[i] * 5 + combined[i + 1]] ?? '';
+  }
+  return out;
+}
+
+/** 比菲德二分分數密碼解密（與 bifidEncrypt 精準互逆）。 */
+export function bifidDecrypt(ciphertext: string, key = ''): string {
+  const grid = buildPlayfairGrid(key);
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  if (!clean) return '';
+
+  const coords: number[] = [];
+  for (const ch of clean) {
+    const idx = grid.indexOf(ch);
+    if (idx < 0) continue;
+    coords.push(Math.floor(idx / 5), idx % 5);
+  }
+  const n = Math.floor(coords.length / 2);
+  let out = '';
+  for (let i = 0; i < n; i += 1) {
+    const r = coords[i];
+    const c = coords[n + i];
+    out += grid[r * 5 + c] ?? '';
+  }
+  return out;
+}
+
+/** 自動密鑰密碼加密（Autokey Cipher：密鑰流 = primer + 明文）。 */
+export function autokeyEncrypt(plaintext: string, primer: string): string {
+  const cleanPrimer = primer.toUpperCase().replace(/[^A-Z]/g, '');
+  const cleanPlain = plaintext.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!cleanPrimer) return plaintext.toUpperCase();
+  const keyStream = cleanPrimer + cleanPlain;
+  let ki = 0;
+  return plaintext
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = ALPHABET.indexOf(keyStream[ki] ?? 'A');
+      ki += 1;
+      return ALPHABET[(idx + shift) % 26];
+    })
+    .join('');
+}
+
+/** 自動密鑰密碼解密（隨明文逐字還原動態延伸密鑰流）。 */
+export function autokeyDecrypt(ciphertext: string, primer: string): string {
+  const cleanPrimer = primer.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!cleanPrimer) return ciphertext.toUpperCase();
+  const keyQueue = cleanPrimer.split('');
+  let ki = 0;
+  return ciphertext
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = ALPHABET.indexOf(keyQueue[ki] ?? 'A');
+      ki += 1;
+      const plain = ALPHABET[(idx - shift + 26) % 26];
+      keyQueue.push(plain);
+      return plain;
+    })
+    .join('');
+}
+
+/** 五位元電傳穿孔碼編碼（Baudot / 5-bit Binary Ordinal：A=00001 .. Z=11010）。 */
+export function baudotEncrypt(plaintext: string): string {
+  const out: string[] = [];
+  for (const ch of plaintext.toUpperCase()) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx < 0) continue;
+    out.push((idx + 1).toString(2).padStart(5, '0'));
+  }
+  return out.join(' ');
+}
+
+/** 五位元電傳穿孔碼解碼（支援 0/1 與穿孔點符號 ○/●）。 */
+export function baudotDecrypt(code: string): string {
+  const normalized = code.replace(/○/g, '0').replace(/●/g, '1');
+  const tokens = normalized.trim().split(/[^01]+/).filter(Boolean);
+  let out = '';
+  for (const tok of tokens) {
+    if (tok.length === 5) {
+      const v = parseInt(tok, 2);
+      if (v >= 1 && v <= 26) out += ALPHABET[v - 1];
+    } else if (tok.length > 5 && tok.length % 5 === 0) {
+      for (let i = 0; i < tok.length; i += 5) {
+        const v = parseInt(tok.slice(i, i + 5), 2);
+        if (v >= 1 && v <= 26) out += ALPHABET[v - 1];
+      }
+    }
+  }
+  return out;
+}
+
+/** 虛無主義 5×5 方陣加法密碼加密（Nihilist Cipher：明文座標 + 循環密鑰座標）。 */
+export function nihilistEncrypt(plaintext: string, polyKey = '', addKey = 'KEY'): string {
+  const grid = buildPlayfairGrid(polyKey);
+  const cleanAdd = addKey.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  const coordOf = (raw: string): number | null => {
+    const ch = raw === 'J' ? 'I' : raw;
+    const idx = grid.indexOf(ch);
+    if (idx < 0) return null;
+    return (Math.floor(idx / 5) + 1) * 10 + ((idx % 5) + 1);
+  };
+
+  const addVals = cleanAdd
+    .split('')
+    .map((c) => coordOf(c))
+    .filter((v): v is number => v !== null);
+  const out: string[] = [];
+  let ki = 0;
+  for (const ch of plaintext.toUpperCase()) {
+    const pVal = coordOf(ch);
+    if (pVal === null) continue;
+    const kVal = addVals.length > 0 ? addVals[ki % addVals.length] : 0;
+    ki += 1;
+    out.push(String(pVal + kVal));
+  }
+  return out.join(' ');
+}
+
+/** 虛無主義 5×5 方陣加法密碼解密。 */
+export function nihilistDecrypt(ciphertext: string, polyKey = '', addKey = 'KEY'): string {
+  const grid = buildPlayfairGrid(polyKey);
+  const cleanAdd = addKey.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  const coordOf = (raw: string): number | null => {
+    const ch = raw === 'J' ? 'I' : raw;
+    const idx = grid.indexOf(ch);
+    if (idx < 0) return null;
+    return (Math.floor(idx / 5) + 1) * 10 + ((idx % 5) + 1);
+  };
+  const addVals = cleanAdd
+    .split('')
+    .map((c) => coordOf(c))
+    .filter((v): v is number => v !== null);
+
+  const nums = ciphertext.trim().split(/[^0-9]+/).filter(Boolean).map(Number);
+  let out = '';
+  for (let i = 0; i < nums.length; i += 1) {
+    const kVal = addVals.length > 0 ? addVals[i % addVals.length] : 0;
+    const rawCoord = nums[i] - kVal;
+    const r = Math.floor(rawCoord / 10) - 1;
+    const c = (rawCoord % 10) - 1;
+    if (r >= 0 && r < 5 && c >= 0 && c < 5) {
+      out += grid[r * 5 + c] ?? '';
+    }
+  }
+  return out;
+}
+
+export type HillMatrix2x2 = readonly [number, number, number, number];
+
+/** 計算 2×2 希爾矩陣在 mod 26 下的逆矩陣；若行列式不可逆回傳 null。 */
+export function hillInverseMatrix(matrix: HillMatrix2x2): [number, number, number, number] | null {
+  const [a, b, c, d] = matrix;
+  const det = (((a * d - b * c) % 26) + 26) % 26;
+  const invDet = modInverse26(det);
+  if (invDet === null) return null;
+  const mod26 = (v: number) => ((v % 26) + 26) % 26;
+  return [
+    mod26(invDet * d),
+    mod26(invDet * -b),
+    mod26(invDet * -c),
+    mod26(invDet * a),
+  ];
+}
+
+/** 希爾 2×2 矩陣加密（A=0..Z=25，若為奇數長度尾端補 X）。 */
+export function hillEncrypt(plaintext: string, matrix: HillMatrix2x2): string {
+  let clean = plaintext.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!clean) return '';
+  if (clean.length % 2 === 1) clean += 'X';
+  const [a, b, c, d] = matrix;
+  let out = '';
+  for (let i = 0; i < clean.length; i += 2) {
+    const x1 = ALPHABET.indexOf(clean[i]);
+    const x2 = ALPHABET.indexOf(clean[i + 1]);
+    const y1 = (((a * x1 + b * x2) % 26) + 26) % 26;
+    const y2 = (((c * x1 + d * x2) % 26) + 26) % 26;
+    out += ALPHABET[y1] + ALPHABET[y2];
+  }
+  return out;
+}
+
+/** 希爾 2×2 矩陣解密（自動計算 mod 26 逆矩陣）。 */
+export function hillDecrypt(ciphertext: string, matrix: HillMatrix2x2): string {
+  const inv = hillInverseMatrix(matrix);
+  if (!inv) return ciphertext.toUpperCase();
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z]/g, '');
+  const [a, b, c, d] = inv;
+  let out = '';
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const y1 = ALPHABET.indexOf(clean[i]);
+    const y2 = ALPHABET.indexOf(clean[i + 1]);
+    const x1 = (((a * y1 + b * y2) % 26) + 26) % 26;
+    const x2 = (((c * y1 + d * y2) % 26) + 26) % 26;
+    out += ALPHABET[x1] + ALPHABET[x2];
+  }
+  return out;
+}
+
+/** 快速整數模冪運算 (base^exp) mod mod。 */
+export function modPow(base: number, exp: number, mod: number): number {
+  if (mod <= 1) return 0;
+  let result = 1;
+  let b = ((base % mod) + mod) % mod;
+  let e = Math.max(0, Math.floor(exp));
+  while (e > 0) {
+    if (e % 2 === 1) result = (result * b) % mod;
+    b = (b * b) % mod;
+    e = Math.floor(e / 2);
+  }
+  return result;
+}
+
+/** 教學用 RSA 模冪加密（A=1..Z=26，預設 n=33, e=3, d=7 對 1..26 完全雙射）。 */
+export function toyRsaEncrypt(plaintext: string, e = 3, n = 33): string {
+  const out: string[] = [];
+  for (const ch of plaintext.toUpperCase()) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx < 0) continue;
+    const m = idx + 1;
+    const c = modPow(m, e, n);
+    out.push(String(c).padStart(2, '0'));
+  }
+  return out.join(' ');
+}
+
+/** 教學用 RSA 模冪解密（m = c^d mod n，還原 A=1..Z=26）。 */
+export function toyRsaDecrypt(ciphertext: string, d = 7, n = 33): string {
+  const nums = ciphertext.trim().split(/[^0-9]+/).filter(Boolean).map(Number);
+  let out = '';
+  for (const c of nums) {
+    const m = modPow(c, d, n);
+    if (m >= 1 && m <= 26) out += ALPHABET[m - 1];
+  }
+  return out;
+}
+
 /** 計算英文字母重合指數（Index of Coincidence；自然英文約 0.066，隨機均勻約 0.038）。 */
 export function indexOfCoincidence(text: string): number {
   const counts: Record<string, number> = {};
@@ -691,9 +951,11 @@ export function analyzeCiphertext(text: string): {
     .map(([k]) => k);
   const ic = indexOfCoincidence(lettersOnly);
 
-  let suggestion = '標準英文字母密文，可嘗試凱薩位移或單表替換分析。';
+  let suggestion = '標準英文字母密文，可嘗試凱薩位移、單表替換或換位／矩陣分析。';
   if (/^[.\-\s/]+$/.test(trimmed) && trimmed.length > 0) {
     suggestion = '偵測為點劃符號：極可能為摩斯電碼（Morse Code）。';
+  } else if (/^([01○●]{5}\s*)+$/.test(trimmed)) {
+    suggestion = '偵測為 5 位元二進位穿孔群組：符合鮑多電傳穿孔碼（Baudot 5-Bit）。';
   } else if (/^[AB\s]+$/i.test(trimmed) && lettersOnly.length >= 5 && lettersOnly.length % 5 === 0) {
     suggestion = '僅含 A/B 且為 5 的倍數：符合培根五位元雙態碼（Baconian Cipher）。';
   } else if (/^([0-9A-F]{2}\s*)+$/i.test(trimmed) && /[A-F]/i.test(trimmed)) {
@@ -702,12 +964,16 @@ export function analyzeCiphertext(text: string): {
     suggestion = '連字號 1–5 座標對：符合敲擊密碼（Tap Code / Knock Code，C/K 合併）。';
   } else if (/^[1-5]{2}(\s+[1-5]{2})*$/.test(trimmed)) {
     suggestion = '成對 1–5 數字座標：符合波利比奧斯 5×5 棋盤（Polybius Square）。';
+  } else if (/^\d{2,3}(\s+\d{2,3})*$/.test(trimmed) && trimmed.split(/\s+/).some((t) => Number(t) > 55)) {
+    suggestion = '雙位至三位數疊加序列（含大於 55 數值）：符合 Nihilist 座標加法或 RSA 模冪數列。';
   } else if (/^\d+([\s\-]+\d+)*$/.test(trimmed)) {
-    suggestion = '純數字序列（1–26）：符合 A1Z26 字母序號編碼。';
+    suggestion = '純數字序列（1–26 或模餘數）：符合 A1Z26 字母序號或數論密碼編碼。';
   } else if (lettersOnly.length >= 25 && ic >= 0.055) {
     suggestion = `重合指數 IC=${ic.toFixed(3)} 接近英文常數（0.066），屬單表位移／替換或換位密碼。`;
   } else if (lettersOnly.length >= 25 && ic < 0.055) {
-    suggestion = `重合指數 IC=${ic.toFixed(3)} 偏平坦，可能屬維吉尼亞多表或轉輪步進密碼。`;
+    suggestion = `重合指數 IC=${ic.toFixed(3)} 偏平坦，可能屬維吉尼亞、自動密鑰、轉輪步進或希爾矩陣密碼。`;
+  } else if (lettersOnly.length >= 4 && lettersOnly.length % 2 === 0 && !trimmed.includes(' ')) {
+    suggestion = '偶數長度連續密文：可考量雙字母矩陣（Playfair / Hill 2×2）、比菲德二分或欄式換位。';
   }
 
   return { length: trimmed.length, letterCount: lettersOnly.length, ic, topLetters, suggestion };

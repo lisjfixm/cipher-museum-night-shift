@@ -1,5 +1,5 @@
-// 夜班控制台彈窗（v1.3.0）：
-// 動態支援全館展區星圖（6 章 / 42 關 / 126 星）、無限隨機挑戰、館長典藏（含關鍵字搜尋與第 1–6 章篩選）、成就牆與設定中心。
+// 夜班控制台彈窗（v2.0.0）：
+// 動態支援全館展區星圖（8 章 / 56 關 / 168 星）、16 種無限隨機挑戰、館長典藏（52 篇 · 第 1–8 章篩選）、75 項成就牆與設定中心。
 
 import { useState } from 'react';
 import type { ChallengePuzzle, GameSettings } from '../game/types';
@@ -59,7 +59,7 @@ export function MuseumDrawer({
   const achPct = ACHIEVEMENTS.length > 0 ? Math.round((save.achievements.length / ACHIEVEMENTS.length) * 100) : 0;
 
   const codexChapterIndices = Array.from(
-    new Set([...CHAPTERS.map((c) => c.index), 1, 2, 3, 4, 5, 6]),
+    new Set([...CHAPTERS.map((c) => c.index), 1, 2, 3, 4, 5, 6, 7, 8]),
   ).sort((a, b) => a - b);
 
   const loadNewChallenge = (diff: 'easy' | 'medium' | 'hard', daily: boolean) => {

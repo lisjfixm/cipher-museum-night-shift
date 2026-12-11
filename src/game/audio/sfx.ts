@@ -29,7 +29,7 @@ function normalizeChapter(chapterIndex?: number): number {
   if (chapterIndex === undefined || !Number.isFinite(chapterIndex)) return 1;
   const rounded = Math.round(chapterIndex);
   if (rounded < 1) return 1;
-  if (rounded > 6) return 6;
+  if (rounded > 8) return 8;
   return rounded;
 }
 
@@ -388,8 +388,7 @@ function buildChapterAmbient(ac: AudioContext, out: AudioNode, chapter: number):
       break;
     }
 
-    case 6:
-    default: {
+    case 6: {
       // 第六章：觀星天文台玻璃琴水晶微光音景
       toneBus.frequency.value = 720;
       const d1 = addDroneOsc(ac, toneBus, 130.81, 'sine', 0.02);
@@ -410,6 +409,51 @@ function buildChapterAmbient(ac: AudioContext, out: AudioNode, chapter: number):
           tone(f * 2, 0.75, 'sine', 0.004, 0.06, undefined, true);
         }
       }, 2400);
+      break;
+    }
+
+    case 7: {
+      // 第七章：冷戰地下電傳截聽室（螢光示波載波＋偶發遠距電報脈衝）
+      toneBus.frequency.value = 340;
+      const d1 = addDroneOsc(ac, toneBus, 60, 'sine', 0.028);
+      addDroneOsc(ac, toneBus, 180, 'triangle', 0.01, -4);
+      addLfo(ac, d1.gain.gain, 0.09, 0.006);
+      const radio = addFilteredRoomNoise(ac, master, 'bandpass', 720, 2.2, 0.013);
+      addLfo(ac, radio.filter.frequency, 0.13, 120);
+
+      ambientTimer = window.setInterval(() => {
+        if (muted || ambientVolume <= 0.02 || !ctx || ctx.state !== 'running') return;
+        if (Math.random() < 0.42) {
+          const f = Math.random() > 0.5 ? 880 : 1046.5;
+          tone(f, 0.045, 'sine', 0.012, 0, undefined, true);
+          tone(f, 0.095, 'sine', 0.01, 0.09, undefined, true);
+        }
+      }, 2100);
+      break;
+    }
+
+    case 8:
+    default: {
+      // 第八章：量子光學密室（高維晶格共振＋光子干涉弦音）
+      toneBus.frequency.value = 920;
+      const d1 = addDroneOsc(ac, toneBus, 146.83, 'sine', 0.018);
+      const d2 = addDroneOsc(ac, toneBus, 220.0, 'sine', 0.015, 5);
+      const d3 = addDroneOsc(ac, toneBus, 293.66, 'sine', 0.012, -4);
+      const d4 = addDroneOsc(ac, toneBus, 440.0, 'sine', 0.007, 8);
+      addLfo(ac, d1.gain.gain, 0.06, 0.005);
+      addLfo(ac, d2.gain.gain, 0.1, 0.004);
+      addLfo(ac, d3.gain.gain, 0.14, 0.004);
+      addLfo(ac, d4.osc.frequency, 0.22, 1.1);
+
+      ambientTimer = window.setInterval(() => {
+        if (muted || ambientVolume <= 0.02 || !ctx || ctx.state !== 'running') return;
+        if (Math.random() < 0.5) {
+          const quantumScale = [587.33, 659.25, 880.0, 987.77, 1174.66, 1318.51];
+          const f = quantumScale[Math.floor(Math.random() * quantumScale.length)];
+          tone(f, 1.5, 'sine', 0.01, 0, f * 1.004, true);
+          tone(f * 1.5, 0.9, 'sine', 0.004, 0.08, undefined, true);
+        }
+      }, 2200);
       break;
     }
   }
@@ -510,6 +554,23 @@ export const sfx = {
         tone(2080 + jitter, 0.085, 'sine', 0.055, 0.004, 1960 + jitter * 0.6);
         tone(3120 + jitter * 1.2, 0.065, 'sine', 0.03, 0.008, 2980 + jitter * 0.5);
         noiseBurst(0.016, 0.032, 3200, 0, 'highpass', 1.2);
+        break;
+      }
+      case 'teletype': {
+        // 冷戰電傳穿孔打字機：高速鋼針穿孔＋短促示波載波脈衝
+        const jitter = (Math.random() - 0.5) * 70;
+        noiseBurst(0.02, 0.075, 2900 + jitter, 0, 'bandpass', 2.4, 0.28);
+        tone(760 + jitter, 0.03, 'square', 0.038, 0, 460);
+        tone(1420 + jitter * 0.5, 0.025, 'sine', 0.045, 0.008, 1280);
+        break;
+      }
+      case 'quantum': {
+        // 量子晶格干涉儀：紫晶雙光束諧振清鳴
+        const jitter = (Math.random() - 0.5) * 110;
+        tone(1760 + jitter, 0.11, 'sine', 0.055, 0, 1680 + jitter * 0.6);
+        tone(2640 + jitter * 1.3, 0.09, 'sine', 0.035, 0.01, 2520 + jitter * 0.5);
+        tone(390 + jitter * 0.2, 0.05, 'triangle', 0.05, 0, 290);
+        noiseBurst(0.012, 0.022, 3600, 0, 'highpass', 1.1);
         break;
       }
     }

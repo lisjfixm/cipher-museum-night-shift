@@ -70,6 +70,23 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'challenge_ten', title: '不眠破譯機', description: '累計完成 10 道無限密碼挑戰', category: 'challenge', icon: 'gear' },
   { id: 'challenge_twenty_five', title: '永夜破譯大師', description: '累計完成 25 道 12 演算法無限密碼挑戰', category: 'challenge', icon: 'terminal' },
   { id: 'no_mistake_five', title: '一發入魂', description: '累計 5 道關卡首次嘗試即答對', category: 'challenge', icon: 'shield' },
+
+  // v2.0.0 第 7–8 章與進階功能成就（15 項，總計 75 項）
+  { id: 'ch7_clear', title: '冷戰電傳截聽官', description: '完成第 7 章「電」全部 7 關', category: 'chapter', icon: 'teletype' },
+  { id: 'ch8_clear', title: '量子晶格破譯宗師', description: '完成第 8 章「量」全部 7 關', category: 'chapter', icon: 'quantum' },
+  { id: 'all_56_clear', title: '八翼萬象大滿貫', description: '通關全部 8 大展區共 56 道關卡', category: 'chapter', icon: 'award' },
+  { id: 'bifid_solver', title: '二分座標剖析手', description: '通關 7-1「二分座標初探」', category: 'chapter', icon: 'grid' },
+  { id: 'autokey_solver', title: '滾動流解密者', description: '通關 7-3「自動延展密鑰」', category: 'chapter', icon: 'wave' },
+  { id: 'baudot_solver', title: '穿孔紙帶技師', description: '通關 7-5「五軌穿孔紙帶」', category: 'chapter', icon: 'teletype' },
+  { id: 'nihilist_solver', title: '座標和運算師', description: '通關 8-1「虛無主義座標和」', category: 'chapter', icon: 'grid' },
+  { id: 'hill_solver', title: '希爾線性代數家', description: '通關 8-3「希爾二階矩陣」', category: 'chapter', icon: 'sliders' },
+  { id: 'rsa_solver', title: '非對稱數論傳人', description: '通關 8-5「非對稱質數金鑰」', category: 'chapter', icon: 'key' },
+  { id: 'quantum_sovereign', title: '萬象終極館長', description: '破譯第 8 章最終鎖 8-7「萬象密碼館終極聖印」', category: 'mastery', icon: 'award' },
+  { id: 'ch7_perfect', title: '零雜訊電傳長官', description: '第 7 章全數達成 3 星', category: 'mastery', icon: 'star' },
+  { id: 'ch8_perfect', title: '量子相干滿星者', description: '第 8 章全數達成 3 星', category: 'mastery', icon: 'star' },
+  { id: 'stars_168', title: '百六八星皇家極冠', description: '全部 56 關皆達成 3 星（168 / 168 星）', category: 'mastery', icon: 'trophy' },
+  { id: 'exploded_inspector', title: '透視機械結構師', description: '在 360° 模型鑑賞室開啟「機械結構拆解」視圖', category: 'explorer', icon: 'layers' },
+  { id: 'codex_all_52', title: '全館典藏大成者', description: '解鎖全館全部 52 篇館長手札典藏', category: 'explorer', icon: 'book' },
 ];
 
 export function evaluateAchievements(save: SaveData): string[] {
@@ -89,6 +106,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (solvedIds.length >= 28) unlock('all_chapters');
   if (solvedIds.length >= 35) unlock('all_35_clear');
   if (solvedIds.length >= 42) unlock('all_42_clear');
+  if (solvedIds.length >= 56) unlock('all_56_clear');
 
   if (save.records['1-5']) unlock('morse_listener');
   if (save.records['4-3']) unlock('polybius_nav');
@@ -100,6 +118,13 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.records['5-7']) unlock('grand_curator');
   if (save.records['6-3']) unlock('playfair_solver');
   if (save.records['6-7']) unlock('observatory_seal');
+  if (save.records['7-1']) unlock('bifid_solver');
+  if (save.records['7-3']) unlock('autokey_solver');
+  if (save.records['7-5']) unlock('baudot_solver');
+  if (save.records['8-1']) unlock('nihilist_solver');
+  if (save.records['8-3']) unlock('hill_solver');
+  if (save.records['8-5']) unlock('rsa_solver');
+  if (save.records['8-7']) unlock('quantum_sovereign');
 
   const chCleared = (idx: number) => {
     const ch = CHAPTERS.find((c) => c.index === idx);
@@ -116,6 +141,8 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (chCleared(4)) unlock('ch4_clear');
   if (chCleared(5)) unlock('ch5_clear');
   if (chCleared(6)) unlock('ch6_clear');
+  if (chCleared(7)) unlock('ch7_clear');
+  if (chCleared(8)) unlock('ch8_clear');
 
   if (chPerfect(1)) unlock('ch1_perfect');
   if (chPerfect(2)) unlock('ch2_perfect');
@@ -123,6 +150,8 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (chPerfect(4)) unlock('ch4_perfect');
   if (chPerfect(5)) unlock('ch5_perfect');
   if (chPerfect(6)) unlock('ch6_perfect');
+  if (chPerfect(7)) unlock('ch7_perfect');
+  if (chPerfect(8)) unlock('ch8_perfect');
 
   if (records.some((r) => r.stars === 3)) unlock('first_three_star');
   if (totalStars >= 10) unlock('ten_stars');
@@ -131,6 +160,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (totalStars >= 84) unlock('perfect_all');
   if (totalStars >= 105) unlock('perfect_105');
   if (totalStars >= 126) unlock('stars_126');
+  if (totalStars >= 168) unlock('stars_168');
 
   if (records.some((r) => r.bestTimeSec <= 20 && r.hintsUsed === 0)) unlock('speed_demon');
   if (records.filter((r) => r.attempts === 1).length >= 5) unlock('no_mistake_five');
@@ -142,10 +172,11 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.flags.usedKeypad) unlock('use_keypad');
   if (save.flags.usedShowcase) unlock('showcase_visitor');
   if (save.flags.testedShowcase) unlock('showcase_tester');
-  if (extraFlags.used3DKeycap || extraFlags.used3dKeycap) unlock('keycap_3d_typist');
+  if (extraFlags.used3DKeyboard || extraFlags.used3DKeycap || extraFlags.used3dKeycap) unlock('keycap_3d_typist');
   if (extraFlags.walkedBetweenRooms) unlock('walk_between_rooms');
   if (extraFlags.backtrackedRoom) unlock('backtrack_visitor');
-  if (extraFlags.readGlassWall) unlock('glass_wall_reader');
+  if (extraFlags.readGlassSignage || extraFlags.readGlassWall) unlock('glass_wall_reader');
+  if (extraFlags.usedExplodedView) unlock('exploded_inspector');
   if (
     extraFlags.listenedAmbient ||
     (!save.settings.muted && save.settings.ambientVolume > 0 && solvedIds.length >= 5)
@@ -156,6 +187,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.unlockedCodex.length >= 12) unlock('codex_scholar');
   if (save.unlockedCodex.length >= 25) unlock('codex_master_25');
   if (save.unlockedCodex.length >= 35) unlock('codex_collector_35');
+  if (save.unlockedCodex.length >= 52) unlock('codex_all_52');
 
   if (save.challenge.totalSolved >= 1) unlock('challenge_first');
   if (Boolean(save.challenge.dailySolvedDate)) unlock('challenge_daily_master');

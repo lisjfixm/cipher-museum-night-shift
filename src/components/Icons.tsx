@@ -41,7 +41,14 @@ export type IconName =
   | 'observatory'
   | 'door'
   | 'walk'
-  | 'lamp';
+  | 'lamp'
+  | 'teletype'
+  | 'quantum'
+  | 'layers'
+  | 'radar'
+  | 'award'
+  | 'filter'
+  | 'spark';
 
 interface IconProps extends SVGProps<SVGSVGElement> {
   name: IconName;
@@ -345,6 +352,57 @@ function renderPaths(name: IconName) {
           <line x1="18.8" y1="7.2" x2="17.4" y2="8.6" />
           <line x1="3.5" y1="13" x2="5.5" y2="13" />
           <line x1="18.5" y1="13" x2="20.5" y2="13" />
+        </>
+      );
+    case 'teletype':
+      return (
+        <>
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <polyline points="6 10 9 7.5 12 12.5 15 8.5 18 10" />
+          <line x1="6" y1="20" x2="18" y2="20" />
+          <line x1="9" y1="16" x2="9" y2="20" />
+          <line x1="15" y1="16" x2="15" y2="20" />
+        </>
+      );
+    case 'quantum':
+      return (
+        <>
+          <polygon points="12 2.5 20.5 7.5 20.5 16.5 12 21.5 3.5 16.5 3.5 7.5" />
+          <circle cx="12" cy="12" r="2.2" />
+          <ellipse cx="12" cy="12" rx="8.5" ry="3.2" transform="rotate(30 12 12)" />
+          <ellipse cx="12" cy="12" rx="8.5" ry="3.2" transform="rotate(-30 12 12)" />
+        </>
+      );
+    case 'layers':
+      return (
+        <>
+          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+          <polyline points="2 12 12 17 22 12" />
+          <polyline points="2 17 12 22 22 17" />
+        </>
+      );
+    case 'radar':
+      return (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="4.5" />
+          <line x1="12" y1="12" x2="18.5" y2="6.5" />
+          <circle cx="12" cy="12" r="1.2" />
+        </>
+      );
+    case 'award':
+      return (
+        <>
+          <circle cx="12" cy="8.5" r="5.5" />
+          <polyline points="8.5 13 7 22 12 19 17 22 15.5 13" />
+        </>
+      );
+    case 'filter':
+      return <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />;
+    case 'spark':
+      return (
+        <>
+          <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" />
         </>
       );
   }

@@ -1,5 +1,7 @@
-// 側滑式互動密碼學工作台（v1.3.0）：
-// 整合自動重合指數（IC）密文診斷器、凱薩、單表替換板、摩斯、多表／轉輪、算術／位元（A1Z26／培根／仿射／XOR）、幾何／換位（5×5 敲擊碼／欄換位）與夜班筆記。
+// 側滑式互動密碼學工作台 v4（v2.0.0）：
+// 整合自動重合指數（IC）診斷器、凱薩、單表替換、摩斯、多表／轉輪、算術／位元、
+// 幾何／方陣（Tap Code / Columnar / Playfair / Bifid）、電傳流密碼（Autokey / Baudot）、
+// 矩陣／數論（Nihilist / Hill 2×2 / RSA）、複合解密流水線（Multi-Stage Pipeline）與夜班筆記。
 
 import { useEffect, useMemo, useState } from 'react';
 import type { PuzzleLevel } from '../game/types';
@@ -9,20 +11,62 @@ import {
   ALPHABET,
   analyzeCiphertext,
   atbashTransform,
+  autokeyDecrypt,
   baconianDecrypt,
+  baudotDecrypt,
+  bifidDecrypt,
   caesarDecrypt,
+  columnarDecrypt,
   hexXorDecrypt,
+  hillDecrypt,
+  hillInverseMatrix,
   letterFrequency,
   MORSE_MAP,
+  nihilistDecrypt,
+  playfairDecrypt,
   polybiusDecrypt,
   railFenceDecrypt,
   rotorStepDecrypt,
+  tapCodeDecrypt,
+  toyRsaDecrypt,
   vigenereDecrypt,
 } from '../game/crypto/cipher';
+import { buildFiveByFiveSquare } from '../game/data/toolData';
 import { sfx } from '../game/audio/sfx';
 import { Icon } from './Icons';
 
-type WorkbenchTab = 'caesar' | 'sub' | 'morse' | 'modern' | 'vault' | 'geo' | 'notes';
+type WorkbenchTab =
+  | 'caesar'
+  | 'sub'
+  | 'morse'
+  | 'modern'
+  | 'vault'
+  | 'geo'
+  | 'stream'
+  | 'quantum'
+  | 'pipeline'
+  | 'notes';
+
+type PipelineOp =
+  | 'none'
+  | 'columnar'
+  | 'rail2'
+  | 'rail3'
+  | 'vigenere'
+  | 'autokey'
+  | 'bifid'
+  | 'playfair'
+  | 'hill'
+  | 'xor'
+  | 'caesar'
+  | 'atbash'
+  | 'tapcode'
+  | 'reverse';
+
+interface PipelineStage {
+  op: PipelineOp;
+  param: string;
+}
 
 interface Props {
   level: PuzzleLevel;
@@ -30,6 +74,7 @@ interface Props {
   onNoteChange: (text: string) => void;
   onApplyAnswer: (text: string) => void;
   onAnalyzerUsed?: () => void;
+  onPipelineUsed?: () => void;
   onClose: () => void;
 }
 
@@ -43,68 +88,42 @@ const TAP_CODE_ROWS: readonly (readonly string[])[] = [
   ['V', 'W', 'X', 'Y', 'Z'],
 ];
 
-/** 5×5 敲擊碼本地解碼器（支援點號組「.. ...」或數字對「23 / 2-3 / 2,3」，C/K 共用 1,3）。 */
+const PIPELINE_OP_LABELS: { op: PipelineOp; label: string; placeholder: string }[] = [
+  { op: 'none', label: '（不執行此步驟）', placeholder: '' },
+  { op: 'columnar', label: '欄式換位還原 (密鑰)', placeholder: '例如 WAR / SKY' },
+  { op: 'rail2', label: '2 軌柵欄換位還原', placeholder: '無須參數' },
+  { op: 'rail3', label: '3 軌柵欄換位還原', placeholder: '無須參數' },
+  { op: 'vigenere', label: '維吉尼亞解密 (密鑰)', placeholder: '例如 COLD / SIGMA' },
+  { op: 'autokey', label: 'Autokey 自動密鑰 (前導詞)', placeholder: '例如 KEY / WIRE' },
+  { op: 'bifid', label: '比菲德二分解密 (方陣密鑰)', placeholder: '留空表標準，或如 CROWN' },
+  { op: 'playfair', label: '普萊費爾解密 (方陣密鑰)', placeholder: '例如 ORBIT' },
+  { op: 'hill', label: 'Hill 2×2 解密 (a,b,c,d)', placeholder: '例如 3,3,2,5' },
+  { op: 'xor', label: 'Hex XOR 解密 (十六進位)', placeholder: '例如 2A 或 20' },
+  { op: 'caesar', label: '凱薩位移 (輸入偏移量)', placeholder: '例如 3 或 -4' },
+  { op: 'atbash', label: 'Atbash 鏡像反射 (A↔Z)', placeholder: '無須參數' },
+  { op: 'tapcode', label: '5×5 敲擊碼解碼', placeholder: '無須參數' },
+  { op: 'reverse', label: '鏡像反轉字串順序', placeholder: '無須參數' },
+];
+
 function tapCodeDecodeLocal(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return '';
-
   const hasDots = /[.·•]/.test(trimmed);
-  const pairs: [number, number][] = [];
-
   if (hasDots) {
     const groups = trimmed.match(/[.·•]+/g) ?? [];
+    let out = '';
     for (let i = 0; i + 1 < groups.length; i += 2) {
       const r = groups[i].length;
       const c = groups[i + 1].length;
       if (r >= 1 && r <= 5 && c >= 1 && c <= 5) {
-        pairs.push([r, c]);
+        out += TAP_CODE_ROWS[r - 1]?.[c - 1] ?? '';
       }
     }
-  } else {
-    const digits = trimmed.replace(/[^1-5]/g, '');
-    for (let i = 0; i + 1 < digits.length; i += 2) {
-      pairs.push([Number(digits[i]), Number(digits[i + 1])]);
-    }
+    return out;
   }
-
-  return pairs.map(([r, c]) => TAP_CODE_ROWS[r - 1]?.[c - 1] ?? '').join('');
+  return tapCodeDecrypt(trimmed);
 }
 
-/** 欄換位密碼本地解碼器（依密鑰字母或數字順序還原各欄長度並逐列讀回明文）。 */
-function columnarDecodeLocal(ciphertext: string, key: string): string {
-  const cleanText = ciphertext.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const cleanKey = key.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!cleanText) return '';
-  if (cleanKey.length <= 1) return cleanText;
-
-  const cols = cleanKey.length;
-  const n = cleanText.length;
-  const rows = Math.ceil(n / cols);
-  const fullCols = n % cols === 0 ? cols : n % cols;
-
-  const order = Array.from({ length: cols }, (_, idx) => idx).sort((a, b) => {
-    const diff = cleanKey.charCodeAt(a) - cleanKey.charCodeAt(b);
-    return diff !== 0 ? diff : a - b;
-  });
-
-  const columns: string[][] = Array.from({ length: cols }, () => []);
-  let offset = 0;
-  for (const colIdx of order) {
-    const colLen = colIdx < fullCols ? rows : rows - 1;
-    columns[colIdx] = cleanText.slice(offset, offset + colLen).split('');
-    offset += colLen;
-  }
-
-  let out = '';
-  for (let r = 0; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      if (r < columns[c].length) out += columns[c][r];
-    }
-  }
-  return out;
-}
-
-/** 計算欄換位密鑰每個字元的讀取序位（1-indexed）。 */
 function columnarKeyRanks(key: string): { ch: string; rank: number }[] {
   const cleanKey = key.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleanKey) return [];
@@ -119,14 +138,113 @@ function columnarKeyRanks(key: string): { ch: string; rank: number }[] {
   return cleanKey.split('').map((ch, idx) => ({ ch, rank: ranks[idx] }));
 }
 
+function runPipelineStage(input: string, stage: PipelineStage): string {
+  if (!input || stage.op === 'none') return input;
+  switch (stage.op) {
+    case 'columnar':
+      return columnarDecrypt(input, stage.param || 'KEY');
+    case 'rail2':
+      return railFenceDecrypt(input, 2);
+    case 'rail3':
+      return railFenceDecrypt(input, 3);
+    case 'vigenere':
+      return vigenereDecrypt(input, stage.param || 'KEY');
+    case 'autokey':
+      return autokeyDecrypt(input, stage.param || 'KEY');
+    case 'bifid':
+      return bifidDecrypt(input, stage.param || '');
+    case 'playfair':
+      return playfairDecrypt(input, stage.param || 'ORBIT');
+    case 'hill': {
+      const nums = stage.param
+        .split(/[^0-9-]+/)
+        .filter(Boolean)
+        .map(Number);
+      if (nums.length >= 4) {
+        return hillDecrypt(input, [nums[0], nums[1], nums[2], nums[3]]);
+      }
+      return hillDecrypt(input, [3, 3, 2, 5]);
+    }
+    case 'xor': {
+      const byte = parseInt(stage.param.replace(/[^0-9A-Fa-f]/g, '') || '20', 16) & 0xff;
+      return hexXorDecrypt(input, byte);
+    }
+    case 'caesar': {
+      const s = Number(stage.param) || 0;
+      return caesarDecrypt(input, Math.abs(s));
+    }
+    case 'atbash':
+      return atbashTransform(input);
+    case 'tapcode':
+      return tapCodeDecodeLocal(input);
+    case 'reverse':
+      return input.split('').reverse().join('');
+    default:
+      return input;
+  }
+}
+
+function parseStepsToStages(rawSteps: unknown): PipelineStage[] {
+  const empty: PipelineStage[] = [
+    { op: 'none', param: '' },
+    { op: 'none', param: '' },
+    { op: 'none', param: '' },
+  ];
+  if (!Array.isArray(rawSteps)) return empty;
+  return [0, 1, 2].map((idx) => {
+    const raw = typeof rawSteps[idx] === 'string' ? rawSteps[idx] : '';
+    if (!raw) return { op: 'none', param: '' };
+    const [head, arg = ''] = raw.split(':');
+    switch (head) {
+      case 'columnar':
+        return { op: 'columnar', param: arg };
+      case 'rail':
+        return { op: arg === '3' ? 'rail3' : 'rail2', param: '' };
+      case 'vigenere':
+        return { op: 'vigenere', param: arg };
+      case 'autokey':
+        return { op: 'autokey', param: arg };
+      case 'bifid':
+        return { op: 'bifid', param: arg };
+      case 'playfair':
+        return { op: 'playfair', param: arg };
+      case 'hill':
+        return { op: 'hill', param: arg };
+      case 'xor':
+        return { op: 'xor', param: arg };
+      case 'caesar':
+        return { op: 'caesar', param: arg };
+      case 'atbash':
+        return { op: 'atbash', param: '' };
+      case 'tapcode':
+        return { op: 'tapcode', param: '' };
+      case 'reverse':
+        return { op: 'reverse', param: '' };
+      default:
+        return { op: 'none', param: '' };
+    }
+  });
+}
+
 function defaultTabForLevel(level: PuzzleLevel): WorkbenchTab {
+  if (level.toolWall?.kind === 'composite' || level.payload?.algo === 'composite') return 'pipeline';
   if (level.toolWall?.kind === 'morse') return 'morse';
+  if (level.toolWall?.kind === 'autokey' || level.toolWall?.kind === 'baudot') return 'stream';
+  if (
+    level.toolWall?.kind === 'nihilist' ||
+    level.toolWall?.kind === 'hill' ||
+    level.toolWall?.kind === 'rsa' ||
+    level.chapter === 8
+  ) {
+    return 'quantum';
+  }
   if (
     level.toolWall?.kind === 'tapcode' ||
     level.toolWall?.kind === 'columnar' ||
     level.toolWall?.kind === 'playfair' ||
     level.toolWall?.kind === 'bifid' ||
-    level.chapter === 6
+    level.chapter === 6 ||
+    level.chapter === 7
   ) {
     return 'geo';
   }
@@ -137,7 +255,15 @@ function defaultTabForLevel(level: PuzzleLevel): WorkbenchTab {
   return 'notes';
 }
 
-export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAnalyzerUsed, onClose }: Props) {
+export function WorkbenchDrawer({
+  level,
+  note,
+  onNoteChange,
+  onApplyAnswer,
+  onAnalyzerUsed,
+  onPipelineUsed,
+  onClose,
+}: Props) {
   const [tab, setTab] = useState<WorkbenchTab>(() => defaultTabForLevel(level));
   const [shift, setShift] = useState(3);
   const [vigKey, setVigKey] = useState(() => String(level.payload?.key ?? 'KEY'));
@@ -153,6 +279,33 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
   const [tapInput, setTapInput] = useState(() => level.ciphertext ?? '');
   const [colKey, setColKey] = useState(() => String(level.payload?.columnarKey ?? level.payload?.key ?? 'STAR'));
   const [colInput, setColInput] = useState(() => level.ciphertext ?? '');
+  const [pfKey, setPfKey] = useState(() => String(level.payload?.key ?? 'ORBIT'));
+  const [pfInput, setPfInput] = useState(() => level.ciphertext ?? '');
+  const [bifidKey, setBifidKey] = useState(() => String(level.payload?.key ?? ''));
+  const [bifidInput, setBifidInput] = useState(() => level.ciphertext ?? '');
+
+  // 第 7 章電傳／流密碼狀態
+  const [autokeyPrimer, setAutokeyPrimer] = useState(() => String(level.payload?.key ?? 'WIRE'));
+  const [autokeyInput, setAutokeyInput] = useState(() => level.ciphertext ?? '');
+  const [baudotInput, setBaudotInput] = useState(() => level.ciphertext ?? '');
+
+  // 第 8 章矩陣／數論狀態
+  const [nihilistPolyKey, setNihilistPolyKey] = useState(() => String(level.payload?.polyKey ?? ''));
+  const [nihilistAddKey, setNihilistAddKey] = useState(() => String(level.payload?.addKey ?? 'KEY'));
+  const [nihilistInput, setNihilistInput] = useState(() => level.ciphertext ?? '');
+  const [hillMat, setHillMat] = useState<[number, number, number, number]>(() => {
+    const m = level.payload?.matrix as number[] | undefined;
+    return m && m.length === 4 ? [m[0], m[1], m[2], m[3]] : [3, 3, 2, 5];
+  });
+  const [hillInput, setHillInput] = useState(() => level.ciphertext ?? '');
+  const [rsaD, setRsaD] = useState(() => Number(level.payload?.d ?? 7));
+  const [rsaN, setRsaN] = useState(() => Number(level.payload?.n ?? 33));
+  const [rsaInput, setRsaInput] = useState(() => level.ciphertext ?? '');
+
+  // 複合解密流水線狀態
+  const [pipeInput, setPipeInput] = useState(() => level.ciphertext ?? '');
+  const [pipeStages, setPipeStages] = useState<PipelineStage[]>(() => parseStepsToStages(level.payload?.steps));
+
   const [subMap, setSubMap] = useState<Record<string, string>>({});
   const [showDiagnosis, setShowDiagnosis] = useState(false);
 
@@ -168,6 +321,24 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
     setTapInput(level.ciphertext ?? '');
     setColKey(String(level.payload?.columnarKey ?? level.payload?.key ?? 'STAR'));
     setColInput(level.ciphertext ?? '');
+    setPfKey(String(level.payload?.key ?? 'ORBIT'));
+    setPfInput(level.ciphertext ?? '');
+    setBifidKey(String(level.payload?.key ?? ''));
+    setBifidInput(level.ciphertext ?? '');
+    setAutokeyPrimer(String(level.payload?.key ?? 'WIRE'));
+    setAutokeyInput(level.ciphertext ?? '');
+    setBaudotInput(level.ciphertext ?? '');
+    setNihilistPolyKey(String(level.payload?.polyKey ?? ''));
+    setNihilistAddKey(String(level.payload?.addKey ?? 'KEY'));
+    setNihilistInput(level.ciphertext ?? '');
+    const m = level.payload?.matrix as number[] | undefined;
+    setHillMat(m && m.length === 4 ? [m[0], m[1], m[2], m[3]] : [3, 3, 2, 5]);
+    setHillInput(level.ciphertext ?? '');
+    setRsaD(Number(level.payload?.d ?? 7));
+    setRsaN(Number(level.payload?.n ?? 33));
+    setRsaInput(level.ciphertext ?? '');
+    setPipeInput(level.ciphertext ?? '');
+    setPipeStages(parseStepsToStages(level.payload?.steps));
     setShowDiagnosis(false);
     const partial = level.payload?.partial as [string, string][] | undefined;
     if (partial) {
@@ -182,7 +353,10 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
   const cipherText = level.ciphertext ?? '';
   const targetCipher = String(level.payload?.targetCipher ?? cipherText);
 
-  const diagnosis = useMemo(() => analyzeCiphertext(cipherText || level.wall.map((w) => w.text).join(' ')), [cipherText, level.wall]);
+  const diagnosis = useMemo(
+    () => analyzeCiphertext(cipherText || level.wall.map((w) => w.text).join(' ')),
+    [cipherText, level.wall],
+  );
 
   const freqEntries = useMemo(() => {
     const f = letterFrequency(cipherText);
@@ -225,8 +399,37 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
   }, [cipherText, parsedXorByte]);
 
   const tapCodeOut = useMemo(() => tapCodeDecodeLocal(tapInput), [tapInput]);
-  const columnarOut = useMemo(() => columnarDecodeLocal(colInput, colKey), [colInput, colKey]);
+  const columnarOut = useMemo(() => (colInput ? columnarDecrypt(colInput, colKey) : ''), [colInput, colKey]);
   const colRanks = useMemo(() => columnarKeyRanks(colKey), [colKey]);
+  const playfairOut = useMemo(() => (pfInput ? playfairDecrypt(pfInput, pfKey || 'ORBIT') : ''), [pfInput, pfKey]);
+  const playfairGrid = useMemo(() => buildFiveByFiveSquare(pfKey || 'ORBIT').grid, [pfKey]);
+  const bifidOut = useMemo(() => (bifidInput ? bifidDecrypt(bifidInput, bifidKey) : ''), [bifidInput, bifidKey]);
+
+  const autokeyOut = useMemo(
+    () => (autokeyInput && autokeyPrimer ? autokeyDecrypt(autokeyInput, autokeyPrimer) : ''),
+    [autokeyInput, autokeyPrimer],
+  );
+  const baudotOut = useMemo(() => (baudotInput ? baudotDecrypt(baudotInput) : ''), [baudotInput]);
+
+  const nihilistOut = useMemo(
+    () => (nihilistInput ? nihilistDecrypt(nihilistInput, nihilistPolyKey, nihilistAddKey) : ''),
+    [nihilistInput, nihilistPolyKey, nihilistAddKey],
+  );
+  const hillInv = useMemo(() => hillInverseMatrix(hillMat), [hillMat]);
+  const hillOut = useMemo(() => (hillInput && hillInv ? hillDecrypt(hillInput, hillMat) : ''), [hillInput, hillMat, hillInv]);
+  const rsaOut = useMemo(() => (rsaInput ? toyRsaDecrypt(rsaInput, rsaD, rsaN) : ''), [rsaInput, rsaD, rsaN]);
+
+  const pipeResults = useMemo(() => {
+    const out1 = runPipelineStage(pipeInput, pipeStages[0]);
+    const out2 = runPipelineStage(out1, pipeStages[1]);
+    const out3 = runPipelineStage(out2, pipeStages[2]);
+    return [out1, out2, out3];
+  }, [pipeInput, pipeStages]);
+
+  const applyFromPipeline = (text: string) => {
+    onPipelineUsed?.();
+    onApplyAnswer(text);
+  };
 
   return (
     <aside className="cm-drawer" aria-label="密碼學工作台">
@@ -234,7 +437,7 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="sliders" size={18} style={{ color: 'var(--brass-bright)' }} />
           <div>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>密碼學工作台 v3</div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>密碼學工作台 v4</div>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>
               {level.id} {level.title}
             </div>
@@ -261,7 +464,6 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
       </div>
 
       <div className="cm-drawer-body">
-        {/* 自動重合指數（IC）與結構診斷器 */}
         {showDiagnosis && (
           <div className="cm-analyzer-box">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -298,7 +500,16 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
             <Icon name="vault" size={13} /> 算術／位元
           </button>
           <button className={`cm-tab ${tab === 'geo' ? 'active' : ''}`} onClick={() => setTab('geo')}>
-            <Icon name="observatory" size={13} /> 幾何／換位
+            <Icon name="observatory" size={13} /> 幾何／方陣
+          </button>
+          <button className={`cm-tab ${tab === 'stream' ? 'active' : ''}`} onClick={() => setTab('stream')}>
+            <Icon name="teletype" size={13} /> 電傳／流密碼
+          </button>
+          <button className={`cm-tab ${tab === 'quantum' ? 'active' : ''}`} onClick={() => setTab('quantum')}>
+            <Icon name="quantum" size={13} /> 矩陣／數論
+          </button>
+          <button className={`cm-tab ${tab === 'pipeline' ? 'active' : ''}`} onClick={() => setTab('pipeline')}>
+            <Icon name="layers" size={13} /> 複合流水線
           </button>
           <button className={`cm-tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
             <Icon name="pen" size={13} /> 筆記
@@ -324,25 +535,11 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
                 -{shift}
               </span>
             </div>
-            <div
-              className="cm-mono"
-              style={{
-                padding: 12,
-                borderRadius: 8,
-                background: 'rgba(0,0,0,0.45)',
-                border: '1px solid rgba(217,164,65,0.25)',
-                fontSize: 13,
-                lineHeight: 1.6,
-                wordBreak: 'break-word',
-              }}
-            >
+            <div className="cm-geo-output cm-mono">
               {cipherText ? caesarDecrypt(targetCipher, shift) : '（本關無固定位移密文）'}
             </div>
             {cipherText && (
-              <button
-                className="cm-btn"
-                onClick={() => onApplyAnswer(caesarDecrypt(targetCipher, shift))}
-              >
+              <button className="cm-btn" onClick={() => onApplyAnswer(caesarDecrypt(targetCipher, shift))}>
                 <Icon name="check" size={15} /> 將此結果填入密碼機
               </button>
             )}
@@ -486,7 +683,7 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
           </div>
         )}
 
-        {/* 4. 多表／換位／轉輪解算器 */}
+        {/* 4. 多表／轉輪解算器 */}
         {tab === 'modern' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
@@ -495,16 +692,16 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
 
             {cipherText && (
               <>
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Atbash 鏡像結果</div>
-                    <div className="cm-mono" style={{ fontSize: 14, color: 'var(--ivory)' }}>{atbashTransform(cipherText)}</div>
+                <div className="cm-geo-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Atbash 鏡像結果</span>
+                    <button className="cm-tab" onClick={() => onApplyAnswer(atbashTransform(cipherText))}>套用</button>
                   </div>
-                  <button className="cm-tab" onClick={() => onApplyAnswer(atbashTransform(cipherText))}>套用</button>
+                  <div className="cm-mono" style={{ fontSize: 14, color: 'var(--ivory)' }}>{atbashTransform(cipherText)}</div>
                 </div>
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <div className="cm-geo-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>柵欄換位解密（軌道數：{rails}）</span>
                     <div style={{ display: 'flex', gap: 4 }}>
                       {[2, 3].map((n) => (
@@ -521,18 +718,18 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
                 </div>
 
                 {/^[1-5\s]+$/.test(cipherText) && (
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>波利比奧斯 5×5 解碼</div>
-                      <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>
-                        {polybiusDecrypt(cipherText)}
-                      </div>
+                  <div className="cm-geo-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>波利比奧斯 5×5 解碼</span>
+                      <button className="cm-tab" onClick={() => onApplyAnswer(polybiusDecrypt(cipherText))}>套用</button>
                     </div>
-                    <button className="cm-tab" onClick={() => onApplyAnswer(polybiusDecrypt(cipherText))}>套用</button>
+                    <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>
+                      {polybiusDecrypt(cipherText)}
+                    </div>
                   </div>
                 )}
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="cm-geo-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>維吉尼亞多表解密（輸入密鑰）</span>
                     <button className="cm-tab" onClick={() => onApplyAnswer(vigenereDecrypt(cipherText, vigKey || 'A'))}>套用</button>
@@ -548,7 +745,7 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
                   </div>
                 </div>
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="cm-geo-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>雙轉輪步進解算器（R1 +1/字，R2 +2/雙字）</span>
                     <button className="cm-tab" onClick={() => onApplyAnswer(rotorStepDecrypt(cipherText, r1, r2, 1, 2))}>套用</button>
@@ -582,7 +779,7 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
           </div>
         )}
 
-        {/* 5. 第 5 章：算術與位元解算器（A1Z26 / Baconian / Affine / Hex XOR） */}
+        {/* 5. 算術／位元解算器 */}
         {tab === 'vault' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
@@ -591,23 +788,23 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
 
             {cipherText && (
               <>
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>A1Z26 序數解碼</div>
-                    <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>{a1z26Out || '—'}</div>
+                <div className="cm-geo-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>A1Z26 序數解碼</span>
+                    {a1z26Out && <button className="cm-tab" onClick={() => onApplyAnswer(a1z26Out)}>套用</button>}
                   </div>
-                  {a1z26Out && <button className="cm-tab" onClick={() => onApplyAnswer(a1z26Out)}>套用</button>}
+                  <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>{a1z26Out || '—'}</div>
                 </div>
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>培根雙態（A/B 5位碼）</div>
-                    <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>{baconianOut || '—'}</div>
+                <div className="cm-geo-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>培根雙態（A/B 5位碼）</span>
+                    {baconianOut && <button className="cm-tab" onClick={() => onApplyAnswer(baconianOut)}>套用</button>}
                   </div>
-                  {baconianOut && <button className="cm-tab" onClick={() => onApplyAnswer(baconianOut)}>套用</button>}
+                  <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>{baconianOut || '—'}</div>
                 </div>
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="cm-geo-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>仿射密碼 D(y) = a⁻¹(y - b) mod 26</span>
                     {affineOut && <button className="cm-tab" onClick={() => onApplyAnswer(affineOut)}>套用</button>}
@@ -640,7 +837,7 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
                   <div className="cm-mono" style={{ fontSize: 14, color: 'var(--brass-bright)' }}>{affineOut || '—'}</div>
                 </div>
 
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(217,164,65,0.2)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="cm-geo-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>十六進位 XOR（單一 Byte 密鑰）</span>
                     {xorOut && <button className="cm-tab" onClick={() => onApplyAnswer(xorOut)}>套用</button>}
@@ -664,52 +861,77 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
           </div>
         )}
 
-        {/* 6. 第 6 章：幾何／換位解算器（5×5 敲擊碼 / 欄換位密碼） */}
+        {/* 6. 幾何／方陣解算器（Tap Code / Columnar / Playfair / Bifid） */}
         {tab === 'geo' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Tap Code (5×5 敲擊碼) */}
+            {/* Bifid 二分座標拆合解密 */}
             <div className="cm-geo-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--brass-bright)' }}>
-                  5×5 敲擊碼（Tap Code · C/K 共用）
+                  比菲德二分方陣（Bifid · I/J 共用）
                 </span>
-                {tapCodeOut && (
-                  <button className="cm-tab active" onClick={() => onApplyAnswer(tapCodeOut)}>
+                {bifidOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(bifidOut)}>
                     <Icon name="check" size={12} /> 套用
                   </button>
                 )}
               </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="cm-input cm-mono"
+                  style={{ flex: 1 }}
+                  value={bifidKey}
+                  onChange={(e) => setBifidKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                  placeholder="方陣密鑰（留空為標準方陣，如 RADAR）"
+                />
+              </div>
               <input
                 className="cm-input cm-mono"
-                value={tapInput}
-                onChange={(e) => setTapInput(e.target.value)}
-                placeholder="輸入 1-5 座標對（如 34 42 12）或點號（如 ... ....）"
+                value={bifidInput}
+                onChange={(e) => setBifidInput(e.target.value.toUpperCase())}
+                placeholder="待解比菲德密文"
               />
-              <div className="cm-geo-output cm-mono">
-                {tapCodeOut || '（等待有效敲擊座標 1–5）'}
-              </div>
-              <div className="cm-tap-grid" aria-label="5x5 敲擊碼參考表">
-                {TAP_CODE_ROWS.map((row, rIdx) =>
-                  row.map((ch, cIdx) => (
-                    <button
-                      key={`${rIdx}-${cIdx}`}
-                      type="button"
-                      className="cm-tap-cell cm-mono"
-                      title={`第 ${rIdx + 1} 列第 ${cIdx + 1} 欄：${ch === 'C' ? 'C/K' : ch}`}
-                      onClick={() => {
-                        sfx.click();
-                        setTapInput((prev) => (prev.trim() ? `${prev.trim()} ${rIdx + 1}${cIdx + 1}` : `${rIdx + 1}${cIdx + 1}`));
-                      }}
-                    >
-                      <span className="cm-tap-coord">{rIdx + 1},{cIdx + 1}</span>
-                      <strong>{ch === 'C' ? 'C/K' : ch}</strong>
-                    </button>
-                  )),
-                )}
-              </div>
+              <div className="cm-geo-output cm-mono">{bifidOut || '（等待比菲德密文）'}</div>
             </div>
 
-            {/* Columnar Transposition (欄換位密碼) */}
+            {/* Playfair 5×5 雙字母方陣解密 */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--brass-bright)' }}>
+                  普萊費爾 5×5 雙字替換（Playfair）
+                </span>
+                {playfairOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(playfairOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <span style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }}>密鑰：</span>
+                <input
+                  className="cm-input cm-mono"
+                  value={pfKey}
+                  onChange={(e) => setPfKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                  placeholder="例如 ORBIT"
+                />
+              </div>
+              <div className="cm-tap-grid" aria-label="Playfair 5x5 方陣預覽">
+                {playfairGrid.split('').map((ch, idx) => (
+                  <span key={`${ch}-${idx}`} className="cm-tap-cell cm-mono" style={{ cursor: 'default', minHeight: 28 }}>
+                    <strong>{ch === 'I' ? 'I/J' : ch}</strong>
+                  </span>
+                ))}
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={pfInput}
+                onChange={(e) => setPfInput(e.target.value.toUpperCase())}
+                placeholder="待解 Playfair 雙字母密文"
+              />
+              <div className="cm-geo-output cm-mono">{playfairOut || '（等待雙字母密文）'}</div>
+            </div>
+
+            {/* Columnar Transposition */}
             <div className="cm-geo-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--brass-bright)' }}>
@@ -723,13 +945,13 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  欄序密鑰（字母或數字）
+                  欄序密鑰（字母）
                   <input
                     className="cm-input cm-mono"
                     style={{ marginTop: 4 }}
                     value={colKey}
-                    onChange={(e) => setColKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                    placeholder="例如 STAR / ORBIT / 3142"
+                    onChange={(e) => setColKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="例如 STAR / SUN / WAR"
                   />
                 </label>
                 {colRanks.length > 0 && (
@@ -757,10 +979,325 @@ export function WorkbenchDrawer({ level, note, onNoteChange, onApplyAnswer, onAn
                 {columnarOut || '（輸入密文與密鑰以檢視還原結果）'}
               </div>
             </div>
+
+            {/* Tap Code */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--brass-bright)' }}>
+                  5×5 敲擊碼（Tap Code · C/K 共用）
+                </span>
+                {tapCodeOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(tapCodeOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={tapInput}
+                onChange={(e) => setTapInput(e.target.value)}
+                placeholder="輸入 1-5 座標對（如 3-5 4-2）或點號"
+              />
+              <div className="cm-geo-output cm-mono">
+                {tapCodeOut || '（等待有效敲擊座標 1–5）'}
+              </div>
+              <div className="cm-tap-grid" aria-label="5x5 敲擊碼參考表">
+                {TAP_CODE_ROWS.map((row, rIdx) =>
+                  row.map((ch, cIdx) => (
+                    <button
+                      key={`${rIdx}-${cIdx}`}
+                      type="button"
+                      className="cm-tap-cell cm-mono"
+                      title={`第 ${rIdx + 1} 列第 ${cIdx + 1} 欄：${ch === 'C' ? 'C/K' : ch}`}
+                      onClick={() => {
+                        sfx.click();
+                        setTapInput((prev) => (prev.trim() ? `${prev.trim()} ${rIdx + 1}-${cIdx + 1}` : `${rIdx + 1}-${cIdx + 1}`));
+                      }}
+                    >
+                      <span className="cm-tap-coord">{rIdx + 1},{cIdx + 1}</span>
+                      <strong>{ch === 'C' ? 'C/K' : ch}</strong>
+                    </button>
+                  )),
+                )}
+              </div>
+            </div>
           </div>
         )}
 
-        {/* 7. 夜班個人筆記 */}
+        {/* 7. 第 7 章：電傳與流密碼解算器（Autokey / Baudot 5-bit） */}
+        {tab === 'stream' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#38d9a9' }}>
+                  Autokey 自動密鑰滾動解算器
+                </span>
+                {autokeyOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(autokeyOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <label style={{ fontSize: 11, color: 'var(--muted)' }}>
+                前導詞 Primer（密鑰流 = Primer + 已解出明文）
+                <input
+                  className="cm-input cm-mono"
+                  style={{ marginTop: 4 }}
+                  value={autokeyPrimer}
+                  onChange={(e) => setAutokeyPrimer(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                  placeholder="例如 WIRE / PULSE / KEY"
+                />
+              </label>
+              <label style={{ fontSize: 11, color: 'var(--muted)' }}>
+                待解密文
+                <input
+                  className="cm-input cm-mono"
+                  style={{ marginTop: 4 }}
+                  value={autokeyInput}
+                  onChange={(e) => setAutokeyInput(e.target.value.toUpperCase())}
+                />
+              </label>
+              <div className="cm-geo-output cm-mono">{autokeyOut || '（輸入前導詞與密文）'}</div>
+            </div>
+
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#38d9a9' }}>
+                  Baudot 五軌穿孔紙帶解碼（A=00001..Z=11010）
+                </span>
+                {baudotOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(baudotOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={baudotInput}
+                onChange={(e) => setBaudotInput(e.target.value)}
+                placeholder="輸入 5 位二進位組，如 01000 01111 10100"
+              />
+              <div className="cm-geo-output cm-mono">{baudotOut || '（等待 5 位元二進位穿孔序列）'}</div>
+            </div>
+          </div>
+        )}
+
+        {/* 8. 第 8 章：矩陣與數論解算器（Nihilist / Hill 2×2 / RSA） */}
+        {tab === 'quantum' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Nihilist */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#c084fc' }}>
+                  Nihilist 5×5 座標加法解算器
+                </span>
+                {nihilistOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(nihilistOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  方陣密鑰（可留空）
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={nihilistPolyKey}
+                    onChange={(e) => setNihilistPolyKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="標準留空或 PRISM"
+                  />
+                </label>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  加數密鑰
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={nihilistAddKey}
+                    onChange={(e) => setNihilistAddKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="KEY / RAY"
+                  />
+                </label>
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={nihilistInput}
+                onChange={(e) => setNihilistInput(e.target.value)}
+                placeholder="輸入雙位數加總密文（如 57 26 98）"
+              />
+              <div className="cm-geo-output cm-mono">{nihilistOut || '（等待數列座標和）'}</div>
+            </div>
+
+            {/* Hill 2×2 */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#c084fc' }}>
+                  Hill 2×2 線性矩陣逆運算器 (mod 26)
+                </span>
+                {hillOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(hillOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {(['K[0,0]', 'K[0,1]', 'K[1,0]', 'K[1,1]'] as const).map((lbl, idx) => (
+                  <label key={lbl} style={{ fontSize: 10, color: 'var(--muted)' }}>
+                    {lbl}
+                    <input
+                      type="number"
+                      className="cm-input cm-mono"
+                      value={hillMat[idx]}
+                      onChange={(e) => {
+                        const v = Number(e.target.value) || 0;
+                        setHillMat((prev) => {
+                          const copy: [number, number, number, number] = [...prev];
+                          copy[idx] = v;
+                          return copy;
+                        });
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="cm-mono" style={{ fontSize: 11, color: hillInv ? '#8ce99a' : 'var(--danger)' }}>
+                {hillInv
+                  ? `K⁻¹ (mod 26) = [[${hillInv[0]}, ${hillInv[1]}], [${hillInv[2]}, ${hillInv[3]}]]`
+                  : '行列式與 26 不互質，此矩陣不可逆！'}
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={hillInput}
+                onChange={(e) => setHillInput(e.target.value.toUpperCase())}
+                placeholder="輸入偶數長度英文字母密文"
+              />
+              <div className="cm-geo-output cm-mono">{hillOut || '（等待矩陣密文）'}</div>
+            </div>
+
+            {/* Toy RSA */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#c084fc' }}>
+                  RSA 非對稱模冪計算器（M = Cᵈ mod n）
+                </span>
+                {rsaOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(rsaOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  私鑰 d
+                  <input
+                    type="number"
+                    className="cm-input cm-mono"
+                    value={rsaD}
+                    onChange={(e) => setRsaD(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  模數 n
+                  <input
+                    type="number"
+                    className="cm-input cm-mono"
+                    value={rsaN}
+                    onChange={(e) => setRsaN(Math.max(2, Number(e.target.value) || 33))}
+                  />
+                </label>
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={rsaInput}
+                onChange={(e) => setRsaInput(e.target.value)}
+                placeholder="輸入模冪密文數列（如 08 21 08 27 29）"
+              />
+              <div className="cm-geo-output cm-mono">{rsaOut || '（等待數論密文）'}</div>
+            </div>
+          </div>
+        )}
+
+        {/* 9. 複合解密流水線（Multi-Stage Pipeline） */}
+        {tab === 'pipeline' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
+              按「由外而內」解密順序串接最多 3 道演算法，每層即時輸出中間密文：
+            </div>
+
+            <label style={{ fontSize: 11, color: 'var(--muted)' }}>
+              原始輸入密文
+              <input
+                className="cm-input cm-mono"
+                style={{ marginTop: 3 }}
+                value={pipeInput}
+                onChange={(e) => setPipeInput(e.target.value)}
+              />
+            </label>
+
+            {pipeStages.map((stage, idx) => {
+              const meta = PIPELINE_OP_LABELS.find((m) => m.op === stage.op);
+              const needsParam =
+                stage.op !== 'none' &&
+                stage.op !== 'rail2' &&
+                stage.op !== 'rail3' &&
+                stage.op !== 'atbash' &&
+                stage.op !== 'tapcode' &&
+                stage.op !== 'reverse';
+              return (
+                <div key={idx} className="cm-geo-card" style={{ padding: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brass-bright)' }}>
+                      第 {idx + 1} 階解密處理
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <select
+                      className="cm-input"
+                      style={{ flex: 1, minWidth: 150 }}
+                      value={stage.op}
+                      onChange={(e) => {
+                        const op = e.target.value as PipelineOp;
+                        setPipeStages((prev) => prev.map((s, sIdx) => (sIdx === idx ? { ...s, op } : s)));
+                      }}
+                    >
+                      {PIPELINE_OP_LABELS.map((item) => (
+                        <option key={item.op} value={item.op}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                    {needsParam && (
+                      <input
+                        className="cm-input cm-mono"
+                        style={{ width: 128 }}
+                        value={stage.param}
+                        onChange={(e) => {
+                          const param = e.target.value;
+                          setPipeStages((prev) => prev.map((s, sIdx) => (sIdx === idx ? { ...s, param } : s)));
+                        }}
+                        placeholder={meta?.placeholder}
+                      />
+                    )}
+                  </div>
+                  <div className="cm-mono" style={{ fontSize: 12, color: 'var(--ivory)', marginTop: 4, wordBreak: 'break-all' }}>
+                    輸出：{pipeResults[idx] || '—'}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="cm-geo-output cm-mono" style={{ fontSize: 16 }}>
+              {pipeResults[2] || '—'}
+            </div>
+            {pipeResults[2] && (
+              <button className="cm-btn primary" onClick={() => applyFromPipeline(pipeResults[2])}>
+                <Icon name="check" size={15} /> 將流水線最終結果填入密碼機
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* 10. 夜班個人筆記 */}
         {tab === 'notes' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>

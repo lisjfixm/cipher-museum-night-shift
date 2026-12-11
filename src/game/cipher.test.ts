@@ -115,10 +115,10 @@ test('雙字母頻率統計正確回傳排行', () => {
   assert.ok(top[0][1] >= 4);
 });
 
-test('全部 6 章共 42 關資料完整、正規化、含三階提示且索引精準對應答案', () => {
-  assert.equal(CHAPTERS.length, 6);
+test('全部 8 章共 56 關資料完整、正規化、含三階提示且索引精準對應答案', () => {
+  assert.equal(CHAPTERS.length, 8);
   const total = CHAPTERS.reduce((sum, ch) => sum + ch.levels.length, 0);
-  assert.equal(total, 42);
+  assert.equal(total, 56);
 
   for (const ch of CHAPTERS) {
     for (const level of ch.levels) {

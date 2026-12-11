@@ -27,8 +27,8 @@ const singleHtml = `<!doctype html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>密碼博物館夜班 v1.2.0 · Night Shift at the Cipher Museum</title>
-<meta name="description" content="3D 第一人稱密碼學解謎遊戲 v1.2.0：五大展區 35 道經典與算術密碼關卡、精雕 3D 密碼機、360° 模型鑑賞室與互動式密碼工作台。" />
+<title>密碼博物館夜班 v2.0.0 · Night Shift at the Cipher Museum</title>
+<meta name="description" content="3D 第一人稱密碼學解謎遊戲 v2.0.0：八大展區 56 道經典與量子數論密碼關卡、9 款精雕 3D 密碼機與結構拆解鑑賞室、互動式密碼工作台 v4。" />
 <link rel="icon" type="image/svg+xml" href="${iconDataUri}" />
 <style>
 html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #0b0e14; }

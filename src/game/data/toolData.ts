@@ -1,12 +1,14 @@
-// 工具牆參考資料與高解析 Canvas 繪製（v1.3.0）：
-// 支援全 22 種密碼學工具牆（涵蓋第 1–6 章：新增欄位換位、敲擊碼、普萊費爾、比菲德）。
+// 工具牆參考資料與高解析 Canvas 繪製（v2.0.0）：
+// 支援全 27 種密碼學工具牆（涵蓋第 1–8 章：新增 Autokey、Baudot、Hill 矩陣、Nihilist 與 RSA 數論）。
 
 import {
   ALPHABET,
   bigramFrequency,
   ENGLISH_FREQUENCY,
+  hillInverseMatrix,
   keywordTable,
   letterFrequency,
+  modPow,
   MORSE_MAP,
 } from '../crypto/cipher';
 
@@ -22,7 +24,7 @@ export const TAP_CODE_GRID = 'ABCDEFGHIJLMNOPQRSTUVWXYZ';
 /** 標準 5×5 波利比奧斯／普萊費爾／比菲德基礎方陣（I 與 J 共用）。 */
 export const FIVE_BY_FIVE_IJ_GRID = 'ABCDEFGHIKLMNOPQRSTUVWXYZ';
 
-/** 所有已實作繪製邏輯的 22 種工具牆類型清單。 */
+/** 所有已實作繪製邏輯的 27 種工具牆類型清單。 */
 export const SUPPORTED_TOOL_WALL_KINDS = [
   'morse',
   'brute26',
@@ -46,6 +48,11 @@ export const SUPPORTED_TOOL_WALL_KINDS = [
   'tapcode',
   'playfair',
   'bifid',
+  'autokey',
+  'baudot',
+  'hill',
+  'nihilist',
+  'rsa',
 ] as const;
 
 export interface ToolDrawInput {
@@ -940,6 +947,259 @@ export function drawToolWall(canvas: HTMLCanvasElement, input: ToolDrawInput): v
         }
       });
       ctx.textAlign = 'left';
+      break;
+    }
+
+    case 'autokey': {
+      const primer = String(data.key ?? data.primer ?? 'WIRE').toUpperCase();
+      ctx.fillStyle = '#38d9a9';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`自動密鑰滾動流（Autokey Cipher · 前導詞：${primer}）`, 40, 114);
+
+      ctx.fillStyle = 'rgba(56, 217, 169, 0.08)';
+      ctx.fillRect(42, 148, w - 84, 152);
+      ctx.strokeStyle = 'rgba(56, 217, 169, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(42, 148, w - 84, 152);
+
+      ctx.fillStyle = '#8ce99a';
+      ctx.font = 'bold 21px "Noto Sans TC", sans-serif';
+      ctx.fillText('自生密鑰原理（Self-Extending Keystream）：', 66, 184);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "IBM Plex Mono", "Noto Sans TC", sans-serif';
+      ctx.fillText(`加密公式：C[i] = (P[i] + K[i]) mod 26，其中 K = "${primer}" + 明文 P`, 66, 224);
+      ctx.fillText(`解密公式：P[i] = (C[i] - K[i] + 26) mod 26，並即時將 P[i] 接續為後續密鑰！`, 66, 264);
+
+      // 字母位移對照條
+      ctx.fillStyle = '#d9a441';
+      ctx.font = 'bold 18px "Noto Sans TC", sans-serif';
+      ctx.fillText('字母算術序號對照（A=0 .. Z=25）：', 42, 336);
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const bx = 42 + col * 72;
+        const by = 368 + row * 72;
+        ctx.fillStyle = 'rgba(56, 217, 169, 0.1)';
+        ctx.fillRect(bx, by, 64, 58);
+        ctx.strokeStyle = 'rgba(56, 217, 169, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, 64, 58);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#f5ead6';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], bx + 32, by + 20);
+        ctx.fillStyle = '#8ce99a';
+        ctx.font = '16px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i), bx + 32, by + 44);
+      }
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = 'rgba(232,220,194,0.8)';
+      ctx.font = '19px "Noto Sans TC", sans-serif';
+      ctx.fillText('提示：按 [Tab] 開啟工作台「電傳流密碼」分頁，填入前導詞即可逐步還原全文。', 42, 558);
+      break;
+    }
+
+    case 'baudot': {
+      ctx.fillStyle = '#38d9a9';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('五軌電傳穿孔紙帶對照表（5-Bit Baudot · 權重 16-8-4-2-1）', 40, 114);
+
+      for (let i = 0; i < 26; i += 1) {
+        const col = Math.floor(i / 9);
+        const row = i % 9;
+        const x = 44 + col * 316;
+        const y = 160 + row * 48;
+        const bits = (i + 1).toString(2).padStart(5, '0');
+
+        ctx.fillStyle = '#8ce99a';
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+        ctx.fillText(`${ALPHABET[i]}(${String(i + 1).padStart(2, '0')})`, x, y);
+
+        // 五個穿孔圓點示意
+        for (let b = 0; b < 5; b += 1) {
+          const cx = x + 98 + b * 22;
+          const punched = bits[b] === '1';
+          ctx.beginPath();
+          ctx.arc(cx, y, 6.5, 0, Math.PI * 2);
+          if (punched) {
+            ctx.fillStyle = '#38d9a9';
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = 'rgba(140, 233, 154, 0.42)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        }
+
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '18px "IBM Plex Mono", monospace';
+        ctx.fillText(bits, x + 214, y);
+      }
+
+      ctx.fillStyle = 'rgba(232,220,194,0.75)';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText('實心點代表 1、空心孔代表 0；將 5 位二進位轉十進位 1..26 即對應 A..Z。', 44, h - 38);
+      break;
+    }
+
+    case 'nihilist': {
+      const polyKey = String(data.polyKey ?? '');
+      const addKey = String(data.addKey ?? 'KEY').toUpperCase();
+      const { grid, keyLen } = buildFiveByFiveSquare(polyKey);
+
+      ctx.fillStyle = '#c084fc';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(
+        polyKey
+          ? `虛無主義 5×5 座標加法（方陣密鑰：${polyKey.toUpperCase()} ＋ 加數：${addKey}）`
+          : `虛無主義 5×5 座標加法（標準棋盤 ＋ 加數密鑰：${addKey}）`,
+        40,
+        114,
+      );
+
+      drawFiveByFiveGrid(ctx, grid, keyLen, 94, 184, 70, 'I');
+
+      const px = 496;
+      ctx.fillStyle = 'rgba(192, 132, 252, 0.08)';
+      ctx.fillRect(px, 152, 480, 396);
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, 152, 480, 396);
+
+      ctx.fillStyle = '#e9d5ff';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText('加數密鑰循環座標値（列×10 + 欄）：', px + 24, 194);
+
+      const addEntries = addKey.split('').map((raw) => {
+        const ch = raw === 'J' ? 'I' : raw;
+        const idx = grid.indexOf(ch);
+        const val = idx >= 0 ? (Math.floor(idx / 5) + 1) * 10 + ((idx % 5) + 1) : 0;
+        return `${raw} → ${val}`;
+      });
+      ctx.fillStyle = '#f5d27a';
+      ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+      ctx.fillText(addEntries.join('   '), px + 24, 246);
+
+      const notes = [
+        '解密流程：',
+        '1. 依序將密文數字減去循環加數密鑰座標値。',
+        '2. 所得兩位數十位為「橫列 R」、個位為「直欄 C」。',
+        '3. 於左側 5×5 方陣依 (R, C) 反查出原明文字母。',
+        '4. 開啟工作台 [Tab]「矩陣數論」可即時還原整段數列。',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '19px "Noto Sans TC", sans-serif';
+      notes.forEach((line, idx) => ctx.fillText(line, px + 24, 306 + idx * 44));
+      break;
+    }
+
+    case 'hill': {
+      const m = (Array.isArray(data.matrix) ? data.matrix : [3, 3, 2, 5]) as [number, number, number, number];
+      const inv = hillInverseMatrix(m) ?? (data.invMatrix as [number, number, number, number]) ?? [15, 17, 20, 9];
+
+      ctx.fillStyle = '#c084fc';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('希爾 2×2 線性矩陣變換（Hill Cipher · mod 26 算術，A=0..Z=25）', 40, 114);
+
+      // 左側：加密矩陣與逆矩陣卡片
+      for (const [bx, title, mat, colHex] of [
+        [44, '加密矩陣 K', m, '#e9d5ff'],
+        [312, '解密逆矩陣 K⁻¹ (mod 26)', inv, '#4ade80'],
+      ] as const) {
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.09)';
+        ctx.fillRect(bx, 152, 244, 184);
+        ctx.strokeStyle = colHex;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(bx, 152, 244, 184);
+
+        ctx.fillStyle = colHex;
+        ctx.font = 'bold 18px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(title, bx + 122, 182);
+
+        ctx.font = 'bold 34px "IBM Plex Mono", monospace';
+        ctx.fillStyle = '#f5ead6';
+        ctx.fillText(`[ ${String(mat[0]).padStart(2, ' ')}  ${String(mat[1]).padStart(2, ' ')} ]`, bx + 122, 242);
+        ctx.fillText(`[ ${String(mat[2]).padStart(2, ' ')}  ${String(mat[3]).padStart(2, ' ')} ]`, bx + 122, 294);
+      }
+      ctx.textAlign = 'left';
+
+      // 右側：向量乘法與解密步驟
+      ctx.fillStyle = 'rgba(217, 164, 65, 0.08)';
+      ctx.fillRect(580, 152, 400, 184);
+      ctx.strokeStyle = 'rgba(217, 164, 65, 0.45)';
+      ctx.strokeRect(580, 152, 400, 184);
+      ctx.fillStyle = '#f5d27a';
+      ctx.font = 'bold 19px "Noto Sans TC", sans-serif';
+      ctx.fillText('解密公式（兩字母一組）：', 602, 188);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '18px "IBM Plex Mono", "Noto Sans TC", sans-serif';
+      ctx.fillText(`x₁ = (${inv[0]}·y₁ + ${inv[1]}·y₂) mod 26`, 602, 232);
+      ctx.fillText(`x₂ = (${inv[2]}·y₁ + ${inv[3]}·y₂) mod 26`, 602, 268);
+      ctx.fillStyle = '#8ce99a';
+      ctx.font = '16px "Noto Sans TC", sans-serif';
+      ctx.fillText('按 [Tab] 工作台「矩陣數論」可直接演算！', 602, 310);
+
+      // 下方 A=0..Z=25 速查條
+      ctx.fillStyle = '#c084fc';
+      ctx.font = 'bold 18px "Noto Sans TC", sans-serif';
+      ctx.fillText('零起算字母向量索引（A=0 .. Z=25）：', 44, 376);
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const cx = 44 + col * 72;
+        const cy = 404 + row * 72;
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.09)';
+        ctx.fillRect(cx, cy, 64, 58);
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.34)';
+        ctx.strokeRect(cx, cy, 64, 58);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#f5ead6';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], cx + 32, cy + 20);
+        ctx.fillStyle = '#c084fc';
+        ctx.font = '16px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i), cx + 32, cy + 44);
+      }
+      ctx.textAlign = 'left';
+      break;
+    }
+
+    case 'rsa': {
+      const n = Number(data.n ?? 33);
+      const e = Number(data.e ?? 3);
+      const d = Number(data.d ?? 7);
+      ctx.fillStyle = '#c084fc';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`RSA 非對稱數論模冪對照表（n=${n}, 公鑰 e=${e}, 私鑰 d=${d}, M = C^${d} mod ${n}）`, 40, 114);
+
+      for (let i = 0; i < 26; i += 1) {
+        const col = Math.floor(i / 7);
+        const row = i % 7;
+        const x = 44 + col * 236;
+        const y = 160 + row * 56;
+        const m = i + 1;
+        const c = modPow(m, e, n);
+
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.1)';
+        ctx.fillRect(x, y, 218, 44);
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.38)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(x, y, 218, 44);
+
+        ctx.fillStyle = '#f5d27a';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(`C=${String(c).padStart(2, '0')}`, x + 14, y + 23);
+        ctx.fillStyle = '#9ec5e8';
+        ctx.fillText('→', x + 84, y + 23);
+        ctx.fillStyle = '#f5ead6';
+        ctx.fillText(`${ALPHABET[i]} (${String(m).padStart(2, '0')})`, x + 114, y + 23);
+      }
+
+      ctx.fillStyle = 'rgba(232,220,194,0.75)';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText('因 n = 3×11 = 33, φ(33) = 20 且 3×7 ≡ 1 (mod 20)，對 1..26 皆具唯一可逆解。', 44, h - 38);
       break;
     }
 

@@ -1,6 +1,14 @@
-// 關卡資料驅動型別定義（v1.3.0 Grand Interconnected Museum & Tactile 3D Edition）。
+// 關卡資料驅動型別定義（v2.0.0 Grand Royal Curator & Quantum Horology Edition）。
 
-export type MachineKind = 'typewriter' | 'dial' | 'bricks' | 'rotor' | 'vault' | 'observatory';
+export type MachineKind =
+  | 'typewriter'
+  | 'dial'
+  | 'bricks'
+  | 'rotor'
+  | 'vault'
+  | 'observatory'
+  | 'teletype'
+  | 'quantum';
 
 export type InputKind = 'text' | 'number' | 'toggle' | 'choice';
 
@@ -27,6 +35,11 @@ export type ToolWallKind =
   | 'tapcode'
   | 'playfair'
   | 'bifid'
+  | 'autokey'
+  | 'baudot'
+  | 'hill'
+  | 'nihilist'
+  | 'rsa'
   | 'none';
 
 export type WallTheme =
@@ -37,7 +50,9 @@ export type WallTheme =
   | 'parchment'
   | 'blueprint'
   | 'vaultGold'
-  | 'observatoryBlue';
+  | 'observatoryBlue'
+  | 'teletypeGreen'
+  | 'quantumViolet';
 
 export interface WallLine {
   /** 顯示文字；空白與標點保留作為排版。 */
@@ -151,7 +166,11 @@ export type ChallengeAlgo =
   | 'affine'
   | 'columnar'
   | 'tapcode'
-  | 'xor';
+  | 'xor'
+  | 'bifid'
+  | 'autokey'
+  | 'baudot'
+  | 'nihilist';
 
 export interface ChallengePuzzle {
   id: string;

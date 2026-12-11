@@ -59,6 +59,8 @@ export interface LevelUIState {
   keyboard3dOpen?: boolean;
 }
 
+export type ShowcaseLightingMode = 'warm' | 'blueprint' | 'emerald';
+
 interface GameCallbacks {
   onUI: (state: LevelUIState) => void;
   onSolved: (
@@ -71,6 +73,7 @@ interface GameCallbacks {
   onChapterComplete: (chapterIndex: number) => void;
   onInspectUsed?: () => void;
   onFlashlightUsed?: () => void;
+  onRoomWalk?: (isBacktrack: boolean) => void;
 }
 
 interface CorridorDoorRig {
@@ -125,6 +128,8 @@ const SHOWCASE_ACCENTS: Record<ShowcaseKind, number> = {
   rotor: 0x7cb7ff,
   vault: 0xf0b84c,
   observatory: 0x60a5fa,
+  teletype: 0x38d9a9,
+  quantum: 0xc084fc,
   clock: 0xd9a441,
 };
 
@@ -175,11 +180,27 @@ const GRAND_HALL_INTROS: Record<number, GrandHallIntro> = {
     ],
   },
   6: {
-    hallName: '星象觀測與現代密碼學殿堂',
+    hallName: '星象觀測與雙字母方陣殿堂',
     lines: [
       '下沉星象大廳映照著天球軌道與多維加密矩陣的幾何結構，',
-      '串聯古典方陣換位、敲擊碼與近代資訊編碼的演進脈絡，',
+      '串聯古典方陣換位、敲擊碼與普萊費爾雙字替換的演進脈絡，',
       '每一道展廳光束皆記錄著人類守護秘密的智慧結晶。',
+    ],
+  },
+  7: {
+    hallName: '冷戰地下電傳截聽與流密碼展廳',
+    lines: [
+      '下沉空間閃爍著冷戰時期電傳室特有的螢光綠示波波形與繼電器微光，',
+      '從比菲德二分方陣、自動延展密鑰到五軌穿孔電碼紙帶，',
+      '忠實還原電波與熱線交鋒年代的即時流密碼工程。',
+    ],
+  },
+  8: {
+    hallName: '量子光學晶格與數論密碼終極殿堂',
+    lines: [
+      '博物館最深處的下沉殿堂在紫晶雷射折射下展現線性矩陣與質數對稱美學，',
+      '匯聚 Nihilist 座標和、希爾二階矩陣與非對稱模冪金鑰原理，',
+      '唯有通過全館八翼試煉的萬象館長方能見證終極聖印開啟。',
     ],
   },
 };
@@ -502,6 +523,14 @@ export class MuseumGame {
   private showcaseMode = false;
   private showcaseKind: ShowcaseKind = 'typewriter';
   private showcaseAutoRotate = true;
+  private showcaseExploded = false;
+  private showcaseExplodeMix = 0;
+  private showcaseLighting: ShowcaseLightingMode = 'warm';
+  private showcaseBasePositions = new Map<THREE.Object3D, THREE.Vector3>();
+  private showcaseLastOffsets = new Map<THREE.Object3D, THREE.Vector3>();
+  private showcaseKeyLight: THREE.PointLight | null = null;
+  private showcaseRimLight: THREE.PointLight | null = null;
+  private showcaseFillLight: THREE.PointLight | null = null;
   private showcaseYaw = 0.45;
   private showcasePitch = 0.34;
   private showcaseDist = 2.85;
@@ -679,19 +708,58 @@ export class MuseumGame {
     this.showcaseKind = kind;
     this.showcaseYaw = 0.45;
     this.showcasePitch = 0.34;
-    this.showcaseDist = kind === 'clock' ? 3.55 : 2.85;
+    this.showcaseDist = kind === 'clock' ? 3.55 : 2.95;
     this.showcaseDragging = false;
     this.buildShowcaseScene();
   }
 
   setShowcaseModel(kind: ShowcaseKind): void {
     this.showcaseKind = kind;
-    this.showcaseDist = kind === 'clock' ? 3.55 : 2.85;
+    this.showcaseDist = kind === 'clock' ? 3.55 : 2.95;
     if (this.showcaseMode) this.buildShowcaseScene();
   }
 
   setShowcaseAutoRotate(on: boolean): void {
     this.showcaseAutoRotate = on;
+  }
+
+  setShowcaseExploded(exploded: boolean): void {
+    this.showcaseExploded = exploded;
+  }
+
+  setShowcaseLighting(mode: ShowcaseLightingMode): void {
+    this.showcaseLighting = mode;
+    this.applyShowcaseLightingColors();
+  }
+
+  private applyShowcaseLightingColors(): void {
+    const accent = SHOWCASE_ACCENTS[this.showcaseKind] ?? 0xd9a441;
+    if (!this.showcaseKeyLight || !this.showcaseRimLight || !this.showcaseFillLight) return;
+    if (this.showcaseLighting === 'blueprint') {
+      this.showcaseKeyLight.color.setHex(0xcbe8ff);
+      this.showcaseKeyLight.intensity = 5.0;
+      this.showcaseRimLight.color.setHex(0x60a5fa);
+      this.showcaseRimLight.intensity = 4.2;
+      this.showcaseFillLight.color.setHex(0xe0f2fe);
+      this.showcaseFillLight.intensity = 2.8;
+      if (this.showcaseMode && this.scene.fog) this.scene.fog.color.setHex(0x071120);
+    } else if (this.showcaseLighting === 'emerald') {
+      this.showcaseKeyLight.color.setHex(0xd3fce8);
+      this.showcaseKeyLight.intensity = 4.9;
+      this.showcaseRimLight.color.setHex(0x38d9a9);
+      this.showcaseRimLight.intensity = 4.4;
+      this.showcaseFillLight.color.setHex(0xa7f3d0);
+      this.showcaseFillLight.intensity = 2.6;
+      if (this.showcaseMode && this.scene.fog) this.scene.fog.color.setHex(0x061410);
+    } else {
+      this.showcaseKeyLight.color.setHex(0xffe6b8);
+      this.showcaseKeyLight.intensity = 5.2;
+      this.showcaseRimLight.color.setHex(accent);
+      this.showcaseRimLight.intensity = 3.6;
+      this.showcaseFillLight.color.setHex(0xa8c8f5);
+      this.showcaseFillLight.intensity = 2.4;
+      if (this.showcaseMode && this.scene.fog) this.scene.fog.color.setHex(0x0b0e14);
+    }
   }
 
   triggerShowcaseDemo(): void {
@@ -723,11 +791,16 @@ export class MuseumGame {
   exitShowcase(): void {
     this.showcaseMode = false;
     this.showcaseDragging = false;
+    this.showcaseExploded = false;
+    this.showcaseExplodeMix = 0;
     this.returnToLobby();
   }
 
   private buildShowcaseScene(): void {
     this.clearRoom();
+    this.showcaseBasePositions.clear();
+    this.showcaseLastOffsets.clear();
+    this.showcaseExplodeMix = this.showcaseExploded ? 1 : 0;
     const group = this.roomGroup!;
     const accent = SHOWCASE_ACCENTS[this.showcaseKind] ?? 0xd9a441;
     this.scene.fog = new THREE.Fog(0x0b0e14, 7, 22);
@@ -743,27 +816,38 @@ export class MuseumGame {
     const pedestal = buildShowcasePedestal(accent);
     group.add(pedestal);
 
+    let activeGroup: THREE.Group;
     if (this.showcaseKind === 'clock') {
       const rig = buildGrandfatherClock(accent);
       rig.group.position.set(0, 0, 0);
       rig.group.scale.setScalar(0.88);
       group.add(rig.group);
       this.showcaseClockRig = rig;
+      activeGroup = rig.group;
     } else {
       const rig = buildHeroMachine(this.showcaseKind, accent);
       rig.group.position.set(0, 0.02, 0);
       rig.group.scale.setScalar(1.02);
       group.add(rig.group);
       this.showcaseMachineRig = rig;
+      activeGroup = rig.group;
+    }
+
+    for (const child of activeGroup.children) {
+      this.showcaseBasePositions.set(child, child.position.clone());
     }
 
     const hemiStudio = new THREE.HemisphereLight(0xf6e6c5, 0x1d2536, 1.15);
     const keyLight = new THREE.PointLight(0xffe6b8, 5.2, 18, 1.2);
     keyLight.position.set(2.5, 3.2, 2.8);
-    const rimLight = new THREE.PointLight(accent, 3.4, 16, 1.25);
+    const rimLight = new THREE.PointLight(accent, 3.6, 16, 1.25);
     rimLight.position.set(-2.8, 2.4, -2.4);
     const fillLight = new THREE.PointLight(0xa8c8f5, 2.4, 15, 1.3);
     fillLight.position.set(-1.6, 1.5, 3.2);
+    this.showcaseKeyLight = keyLight;
+    this.showcaseRimLight = rimLight;
+    this.showcaseFillLight = fillLight;
+    this.applyShowcaseLightingColors();
     group.add(hemiStudio, keyLight, rimLight, fillLight);
 
     this.addDustMotes(group, 8, 3.6, 0, 0);
@@ -858,6 +942,7 @@ export class MuseumGame {
     if (!this.chapter || newIndex < 0 || newIndex >= this.rooms.length) return;
     if (newIndex === this.levelIndex && this.level === this.rooms[newIndex].level) return;
 
+    const prevIndex = this.levelIndex;
     this.syncRoomStateFromActive();
     this.levelIndex = newIndex;
     const room = this.rooms[newIndex];
@@ -871,6 +956,8 @@ export class MuseumGame {
     this.hintActive = room.hintActive;
     this.hintSent = room.hintSent;
     this.idleTimer = 0;
+
+    this.cb.onRoomWalk?.(newIndex < prevIndex);
 
     if (this.focused === 'machine') {
       this.unfocus();
@@ -1384,6 +1471,11 @@ export class MuseumGame {
     this.towerRig = null;
     this.showcaseMachineRig = null;
     this.showcaseClockRig = null;
+    this.showcaseBasePositions.clear();
+    this.showcaseLastOffsets.clear();
+    this.showcaseKeyLight = null;
+    this.showcaseRimLight = null;
+    this.showcaseFillLight = null;
     this.dustPoints = null;
     this.activeDeskLight = null;
     this.activeChandelierLight = null;
@@ -2186,7 +2278,7 @@ export class MuseumGame {
     const dt = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
 
-    // 360° 3D 模型鑑賞室鏡頭
+    // 360° 3D 模型鑑賞室鏡頭與機械結構拆解視圖（Exploded View）
     if (this.showcaseMode) {
       this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
       if (this.showcaseAutoRotate && !this.showcaseDragging && !this.reducedMotion) {
@@ -2200,8 +2292,43 @@ export class MuseumGame {
         Math.cos(this.showcaseYaw) * Math.cos(this.showcasePitch) * r,
       );
       this.camera.lookAt(0, lookY, 0);
+
+      const activeGroup = this.showcaseMachineRig?.group ?? this.showcaseClockRig?.group ?? null;
+      if (activeGroup) {
+        this.showcaseLastOffsets.forEach((off, obj) => {
+          obj.position.sub(off);
+        });
+        this.showcaseLastOffsets.clear();
+      }
+
       this.showcaseMachineRig?.update(dt, elapsed);
       this.showcaseClockRig?.update(dt, elapsed);
+
+      const targetMix = this.showcaseExploded ? 1 : 0;
+      if (this.reducedMotion) {
+        this.showcaseExplodeMix = targetMix;
+      } else {
+        this.showcaseExplodeMix += (targetMix - this.showcaseExplodeMix) * Math.min(1, dt * 7.5);
+      }
+
+      if (activeGroup && this.showcaseExplodeMix > 0.001) {
+        const centerY = this.showcaseKind === 'clock' ? 1.15 : 0.45;
+        const center = new THREE.Vector3(0, centerY, 0);
+        const total = Math.max(1, activeGroup.children.length);
+        activeGroup.children.forEach((child, idx) => {
+          const base = this.showcaseBasePositions.get(child) ?? child.position;
+          const dir = base.clone().sub(center);
+          if (dir.lengthSq() < 0.002) {
+            const ang = (idx / total) * Math.PI * 2;
+            dir.set(Math.cos(ang) * 0.25, 0.28 + (idx % 4) * 0.14, Math.sin(ang) * 0.25);
+          }
+          const offset = dir.multiplyScalar(0.55 * this.showcaseExplodeMix);
+          offset.y += ((idx % 5) - 2) * 0.045 * this.showcaseExplodeMix;
+          child.position.add(offset);
+          this.showcaseLastOffsets.set(child, offset);
+        });
+      }
+
       this.animateDust(dt);
       this.renderer.render(this.scene, this.camera);
       return;

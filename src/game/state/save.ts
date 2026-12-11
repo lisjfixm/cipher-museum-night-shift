@@ -9,7 +9,7 @@ const SAVE_KEY_V1 = 'cipher-museum-save-v1';
 
 export interface SaveData {
   version: 2;
-  /** 已解鎖到的關卡編號（依章節記錄最大索引，支援第 1–6 章）。 */
+  /** 已解鎖到的關卡編號（依章節記錄最大索引，支援第 1–8 章）。 */
   unlocked: Record<number, number>;
   /** 相容舊版：已解開的關卡 id 與答案。 */
   solved: Record<string, string>;
@@ -23,7 +23,7 @@ export interface SaveData {
   unlockedCodex: string[];
   /** 已解鎖成就 ID。 */
   achievements: string[];
-  /** 探索旗標（含 v1.3.0 連通展間與 3D 鍵盤旗標）。 */
+  /** 探索旗標（含 v1.3.0 與 v2.0.0 擴充旗標）。 */
   flags: {
     usedWorkbench: boolean;
     usedFlashlight: boolean;
@@ -36,6 +36,9 @@ export interface SaveData {
     backtrackedRoom?: boolean;
     used3DKeyboard?: boolean;
     readGlassSignage?: boolean;
+    usedExplodedView?: boolean;
+    usedMinimap?: boolean;
+    usedPipeline?: boolean;
   };
   /** 無限挑戰統計。 */
   challenge: {
@@ -59,11 +62,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
 };
 
 const INITIAL_CODEX = CODEX_ENTRIES.filter((e) => !e.unlockByLevel).map((e) => e.id);
+const VALID_CODEX_IDS = new Set(CODEX_ENTRIES.map((e) => e.id));
 
 export function createDefaultSave(): SaveData {
   return {
     version: 2,
-    unlocked: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+    unlocked: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 },
     solved: {},
     records: {},
     drafts: {},
@@ -82,6 +86,9 @@ export function createDefaultSave(): SaveData {
       backtrackedRoom: false,
       used3DKeyboard: false,
       readGlassSignage: false,
+      usedExplodedView: false,
+      usedMinimap: false,
+      usedPipeline: false,
     },
     challenge: {
       totalSolved: 0,
@@ -94,7 +101,7 @@ export function createDefaultSave(): SaveData {
 }
 
 /**
- * 統一評估所有成就（含 v1.3.0 新增章節與探索成就）。
+ * 統一評估所有成就（含 v1.3.0 與 v2.0.0 新增章節與探索成就）。
  * 嚴格以 ACHIEVEMENTS 清單為白名單防護，避免解鎖未定義之成就 ID。
  */
 export function evaluateAllAchievements(save: SaveData): string[] {
@@ -121,24 +128,19 @@ export function evaluateAllAchievements(save: SaveData): string[] {
   tryUnlock('ch6_clear', ch6Cleared);
   tryUnlock('ch6_perfect', ch6Perfect);
   tryUnlock('all_42_clear', solvedIds.length >= 42);
+  tryUnlock('all_56_clear', solvedIds.length >= 56);
   tryUnlock('stars_126', totalStars >= 126);
-  tryUnlock('perfect_126', totalStars >= 126);
+  tryUnlock('stars_168', totalStars >= 168);
 
-  tryUnlock('columnar_solver', Boolean(save.records['6-1']));
-  tryUnlock('tapcode_solver', Boolean(save.records['6-2']));
   tryUnlock('playfair_solver', Boolean(save.records['6-3']));
-  tryUnlock('bifid_solver', Boolean(save.records['6-4']));
-  tryUnlock('observatory_master', Boolean(save.records['6-7']));
+  tryUnlock('observatory_seal', Boolean(save.records['6-7']));
 
   tryUnlock('walk_between_rooms', Boolean(save.flags.walkedBetweenRooms));
   tryUnlock('backtrack_visitor', Boolean(save.flags.backtrackedRoom));
   tryUnlock('keycap_3d_typist', Boolean(save.flags.used3DKeyboard));
   tryUnlock('glass_wall_reader', Boolean(save.flags.readGlassSignage));
-
-  tryUnlock('codex_master_40', save.unlockedCodex.length >= 40);
-  tryUnlock('codex_all_40', save.unlockedCodex.length >= 40);
-  tryUnlock('challenge_twenty', save.challenge.totalSolved >= 20);
-  tryUnlock('challenge_20', save.challenge.totalSolved >= 20);
+  tryUnlock('exploded_inspector', Boolean(save.flags.usedExplodedView));
+  tryUnlock('codex_all_52', save.unlockedCodex.length >= 52);
 
   return [...baseNew, ...extra];
 }
@@ -262,8 +264,8 @@ export function markSolved(
         solvedAt: Date.now(),
       };
 
-  const codexSet = new Set(data.unlockedCodex);
-  if (meta?.codexUnlockId) codexSet.add(meta.codexUnlockId);
+  const codexSet = new Set(data.unlockedCodex.filter((id) => VALID_CODEX_IDS.has(id)));
+  if (meta?.codexUnlockId && VALID_CODEX_IDS.has(meta.codexUnlockId)) codexSet.add(meta.codexUnlockId);
   for (const entry of CODEX_ENTRIES) {
     if (entry.unlockByLevel === levelId) codexSet.add(entry.id);
   }
