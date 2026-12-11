@@ -1,7 +1,21 @@
-// 密碼學基礎輔助函式：正規化、凱薩位移、單表替換。
-// v1.0 範圍僅含大關一至三所需的演算法。
+// 密碼學核心演算法庫（v1.3.0）：
+// 涵蓋正規化、凱薩位移、漸進位移、單表替換、關鍵字替換、摩斯電碼、
+// Atbash 鏡像、Rail Fence 柵欄、Vigenère 維吉尼亞、Polybius 棋盤、雙轉輪階進、
+// A1Z26、培根雙態碼、仿射密碼、Hex XOR、欄式換位、敲擊密碼與普萊費爾雙字母加密。
 
 export const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+export const MORSE_MAP: Record<string, string> = {
+  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.',
+  G: '--.', H: '....', I: '..', J: '.---', K: '-.-', L: '.-..',
+  M: '--', N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.',
+  S: '...', T: '-', U: '..-', V: '...-', W: '.--', X: '-..-',
+  Y: '-.--', Z: '--..',
+};
+
+const REVERSE_MORSE: Record<string, string> = Object.fromEntries(
+  Object.entries(MORSE_MAP).map(([k, v]) => [v, k]),
+);
 
 /** 正規化答案：轉大寫，只保留 A-Z 與 0-9。 */
 export function normalize(input: string): string {
@@ -29,6 +43,38 @@ export function caesarEncrypt(text: string, shift: number): string {
 /** 凱薩解密：向前移 shift 格。 */
 export function caesarDecrypt(text: string, shift: number): string {
   return caesarEncrypt(text, -shift);
+}
+
+/** 漸進凱薩加密：第 i 個字母（由 0 起算）位移 startShift + i * step。 */
+export function progressiveCaesarEncrypt(text: string, startShift = 1, step = 1): string {
+  let letterIdx = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = startShift + letterIdx * step;
+      letterIdx += 1;
+      return ALPHABET[(((idx + shift) % 26) + 26) % 26];
+    })
+    .join('');
+}
+
+/** 漸進凱薩解密。 */
+export function progressiveCaesarDecrypt(text: string, startShift = 1, step = 1): string {
+  let letterIdx = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = startShift + letterIdx * step;
+      letterIdx += 1;
+      return ALPHABET[(((idx - shift) % 26) + 26) % 26];
+    })
+    .join('');
 }
 
 /** 列出 26 種位移的解密結果（供暴力列舉工具牆）。 */
@@ -64,10 +110,17 @@ export function substitutionEncrypt(text: string, map: Record<string, string>): 
   return text
     .toUpperCase()
     .split('')
-    .map((ch) => {
-      const enc = map[ch];
-      return enc ?? ch;
-    })
+    .map((ch) => map[ch] ?? ch)
+    .join('');
+}
+
+/** 用替換表解密（密文 → 明文，傳入原明文→密文表）。 */
+export function substitutionDecrypt(text: string, map: Record<string, string>): string {
+  const inv = inverseMap(map);
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => inv[ch] ?? ch)
     .join('');
 }
 
@@ -96,6 +149,193 @@ export function keywordTable(keyword: string): Record<string, string> {
   return map;
 }
 
+/** 摩斯電碼編碼（字母以空白分隔，單詞以 / 分隔）。 */
+export function encodeMorse(text: string): string {
+  return text
+    .toUpperCase()
+    .trim()
+    .split(/\s+/)
+    .map((word) =>
+      word
+        .split('')
+        .map((ch) => MORSE_MAP[ch] ?? '')
+        .filter(Boolean)
+        .join(' '),
+    )
+    .join(' / ');
+}
+
+/** 摩斯電碼解碼。 */
+export function decodeMorse(morse: string): string {
+  return morse
+    .trim()
+    .split(/\s*\/\s*/)
+    .map((word) =>
+      word
+        .trim()
+        .split(/\s+/)
+        .map((code) => REVERSE_MORSE[code] ?? '')
+        .join(''),
+    )
+    .join(' ');
+}
+
+/** Atbash 鏡像轉換（A↔Z, B↔Y, ...，加密解密同一函式）。 */
+export function atbashTransform(text: string): string {
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      return ALPHABET[25 - idx];
+    })
+    .join('');
+}
+
+/** 柵欄換位加密（Rail Fence Cipher，去除空白後按 rails 軌折返排列）。 */
+export function railFenceEncrypt(text: string, rails: number): string {
+  const clean = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (rails <= 1 || rails >= clean.length) return clean;
+  const rows: string[][] = Array.from({ length: rails }, () => []);
+  let row = 0;
+  let dir = 1;
+  for (const ch of clean) {
+    rows[row].push(ch);
+    if (row === 0) dir = 1;
+    else if (row === rails - 1) dir = -1;
+    row += dir;
+  }
+  return rows.map((r) => r.join('')).join('');
+}
+
+/** 柵欄換位解密。 */
+export function railFenceDecrypt(ciphertext: string, rails: number): string {
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const n = clean.length;
+  if (rails <= 1 || rails >= n) return clean;
+
+  const pattern: number[] = [];
+  let row = 0;
+  let dir = 1;
+  for (let i = 0; i < n; i += 1) {
+    pattern.push(row);
+    if (row === 0) dir = 1;
+    else if (row === rails - 1) dir = -1;
+    row += dir;
+  }
+
+  const counts = Array<number>(rails).fill(0);
+  for (const r of pattern) counts[r] += 1;
+
+  const slices: string[][] = [];
+  let offset = 0;
+  for (let r = 0; r < rails; r += 1) {
+    slices.push(clean.slice(offset, offset + counts[r]).split(''));
+    offset += counts[r];
+  }
+
+  const pos = Array<number>(rails).fill(0);
+  return pattern.map((r) => slices[r][pos[r]++]).join('');
+}
+
+/** 維吉尼亞多表加密。 */
+export function vigenereEncrypt(text: string, key: string): string {
+  const cleanKey = key.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!cleanKey) return text.toUpperCase();
+  let ki = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = ALPHABET.indexOf(cleanKey[ki % cleanKey.length]);
+      ki += 1;
+      return ALPHABET[(idx + shift) % 26];
+    })
+    .join('');
+}
+
+/** 維吉尼亞多表解密。 */
+export function vigenereDecrypt(text: string, key: string): string {
+  const cleanKey = key.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!cleanKey) return text.toUpperCase();
+  let ki = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = ALPHABET.indexOf(cleanKey[ki % cleanKey.length]);
+      ki += 1;
+      return ALPHABET[(idx - shift + 26) % 26];
+    })
+    .join('');
+}
+
+const POLYBIUS_GRID = 'ABCDEFGHIKLMNOPQRSTUVWXYZ'; // I/J 共用
+
+/** 波利比奧斯 5×5 棋盤編碼（回傳兩位數字對，空白分隔）。 */
+export function polybiusEncrypt(text: string): string {
+  const pairs: string[] = [];
+  for (const raw of text.toUpperCase()) {
+    const ch = raw === 'J' ? 'I' : raw;
+    const idx = POLYBIUS_GRID.indexOf(ch);
+    if (idx >= 0) {
+      const r = Math.floor(idx / 5) + 1;
+      const c = (idx % 5) + 1;
+      pairs.push(`${r}${c}`);
+    }
+  }
+  return pairs.join(' ');
+}
+
+/** 波利比奧斯 5×5 棋盤解碼。 */
+export function polybiusDecrypt(code: string): string {
+  const digits = code.replace(/[^1-5]/g, '');
+  let out = '';
+  for (let i = 0; i + 1 < digits.length; i += 2) {
+    const r = Number(digits[i]) - 1;
+    const c = Number(digits[i + 1]) - 1;
+    out += POLYBIUS_GRID[r * 5 + c] ?? '';
+  }
+  return out;
+}
+
+/** 雙轉輪階進加密：每輸入一字，轉輪 1 偏移量遞增 step1，轉輪 2 偏移量固定或按 step2 遞增。 */
+export function rotorStepEncrypt(text: string, r1Start: number, r2Start: number, step1 = 1, step2 = 2): string {
+  let pos = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = (r1Start + pos * step1) + (r2Start + Math.floor(pos / 2) * step2);
+      pos += 1;
+      return ALPHABET[(((idx + shift) % 26) + 26) % 26];
+    })
+    .join('');
+}
+
+/** 雙轉輪階進解密。 */
+export function rotorStepDecrypt(text: string, r1Start: number, r2Start: number, step1 = 1, step2 = 2): string {
+  let pos = 0;
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      const shift = (r1Start + pos * step1) + (r2Start + Math.floor(pos / 2) * step2);
+      pos += 1;
+      return ALPHABET[(((idx - shift) % 26) + 26) % 26];
+    })
+    .join('');
+}
+
 /** 英文字母頻率（近似值，百分比），供頻率柱工具牆。 */
 export const ENGLISH_FREQUENCY: Record<string, number> = {
   E: 12.7, T: 9.1, A: 8.2, O: 7.5, I: 7.0, N: 6.7, S: 6.3, H: 6.1,
@@ -119,4 +359,356 @@ export function letterFrequency(text: string): Record<string, number> {
     freq[ch] = total > 0 ? (counts[ch] ?? 0) / total : 0;
   }
   return freq;
+}
+
+/** 統計前 N 名高頻雙字母組合。 */
+export function bigramFrequency(text: string, topN = 8): [string, number][] {
+  const counts: Record<string, number> = {};
+  const words = text.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+  for (const w of words) {
+    for (let i = 0; i + 1 < w.length; i += 1) {
+      const bg = w.slice(i, i + 2);
+      counts[bg] = (counts[bg] ?? 0) + 1;
+    }
+  }
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN);
+}
+
+/** A1Z26 字母序號編碼（A=1 .. Z=26，空白分隔）。 */
+export function a1z26Encrypt(text: string): string {
+  const nums: string[] = [];
+  for (const ch of text.toUpperCase()) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx >= 0) nums.push(String(idx + 1));
+  }
+  return nums.join(' ');
+}
+
+/** A1Z26 字母序號解碼。 */
+export function a1z26Decrypt(code: string): string {
+  return code
+    .trim()
+    .split(/[^0-9]+/)
+    .filter(Boolean)
+    .map((n) => {
+      const v = Number(n);
+      return v >= 1 && v <= 26 ? ALPHABET[v - 1] : '';
+    })
+    .join('');
+}
+
+/** 培根五位元雙態碼編碼（A=0, B=1 的 5 位二進位，A=AAAAA..Z=BBAAB）。 */
+export function baconianEncrypt(text: string): string {
+  const blocks: string[] = [];
+  for (const ch of text.toUpperCase()) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx < 0) continue;
+    let bits = '';
+    for (let b = 4; b >= 0; b -= 1) {
+      bits += ((idx >> b) & 1) === 1 ? 'B' : 'A';
+    }
+    blocks.push(bits);
+  }
+  return blocks.join(' ');
+}
+
+/** 培根五位元雙態碼解碼。 */
+export function baconianDecrypt(code: string): string {
+  const clean = code.toUpperCase().replace(/[^AB]/g, '');
+  let out = '';
+  for (let i = 0; i + 5 <= clean.length; i += 5) {
+    let val = 0;
+    for (let b = 0; b < 5; b += 1) {
+      val = (val << 1) | (clean[i + b] === 'B' ? 1 : 0);
+    }
+    if (val < 26) out += ALPHABET[val];
+  }
+  return out;
+}
+
+/** 求 a 在 mod 26 下的乘法逆元（若不互質回傳 null）。 */
+export function modInverse26(a: number): number | null {
+  const norm = ((a % 26) + 26) % 26;
+  for (let x = 1; x < 26; x += 1) {
+    if ((norm * x) % 26 === 1) return x;
+  }
+  return null;
+}
+
+/** 仿射密碼加密：E(x) = (a * x + b) mod 26。 */
+export function affineEncrypt(text: string, a: number, b: number): string {
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      return ALPHABET[(((a * idx + b) % 26) + 26) % 26];
+    })
+    .join('');
+}
+
+/** 仿射密碼解密：D(y) = a^-1 * (y - b) mod 26。 */
+export function affineDecrypt(text: string, a: number, b: number): string {
+  const inv = modInverse26(a);
+  if (inv === null) return text.toUpperCase();
+  return text
+    .toUpperCase()
+    .split('')
+    .map((ch) => {
+      const idx = ALPHABET.indexOf(ch);
+      if (idx < 0) return ch;
+      return ALPHABET[(((inv * (idx - b)) % 26) + 26) % 26];
+    })
+    .join('');
+}
+
+/** Hex XOR 編碼：每個字元的 ASCII 碼與 key 做互斥或，輸出兩位十六進位。 */
+export function hexXorEncrypt(text: string, key: number): string {
+  const k = key & 0xff;
+  return text
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .split('')
+    .map((ch) => (ch.charCodeAt(0) ^ k).toString(16).toUpperCase().padStart(2, '0'))
+    .join(' ');
+}
+
+/** Hex XOR 解碼。 */
+export function hexXorDecrypt(hexStr: string, key: number): string {
+  const k = key & 0xff;
+  return hexStr
+    .trim()
+    .split(/[^0-9A-Fa-f]+/)
+    .filter((tok) => tok.length === 2)
+    .map((hex) => String.fromCharCode(parseInt(hex, 16) ^ k))
+    .join('');
+}
+
+/** 計算欄式換位密鑰的字母排序欄位索引（遇同字母依出現先後穩定排序）。 */
+function columnarKeyOrder(cleanKey: string): number[] {
+  return cleanKey
+    .split('')
+    .map((ch, idx) => ({ ch, idx }))
+    .sort((a, b) => a.ch.localeCompare(b.ch) || a.idx - b.idx)
+    .map((item) => item.idx);
+}
+
+/** 欄式換位加密（Columnar Transposition；支援不規則尾列，無填充確保精準來回還原）。 */
+export function columnarEncrypt(plaintext: string, key: string): string {
+  const clean = plaintext.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleanKey = key.toUpperCase().replace(/[^A-Z]/g, '');
+  const cols = cleanKey.length;
+  if (cols <= 1 || clean.length <= 1) return clean;
+
+  const order = columnarKeyOrder(cleanKey);
+  const rows = Math.ceil(clean.length / cols);
+  let out = '';
+  for (const colIdx of order) {
+    for (let r = 0; r < rows; r += 1) {
+      const pos = r * cols + colIdx;
+      if (pos < clean.length) out += clean[pos];
+    }
+  }
+  return out;
+}
+
+/** 欄式換位解密（與 columnarEncrypt 精準互逆）。 */
+export function columnarDecrypt(ciphertext: string, key: string): string {
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleanKey = key.toUpperCase().replace(/[^A-Z]/g, '');
+  const cols = cleanKey.length;
+  const n = clean.length;
+  if (cols <= 1 || n <= 1) return clean;
+
+  const order = columnarKeyOrder(cleanKey);
+  const fullRows = Math.floor(n / cols);
+  const rem = n % cols;
+
+  const colSlices: string[][] = Array.from({ length: cols }, () => []);
+  let offset = 0;
+  for (const colIdx of order) {
+    const len = fullRows + (colIdx < rem ? 1 : 0);
+    colSlices[colIdx] = clean.slice(offset, offset + len).split('');
+    offset += len;
+  }
+
+  let out = '';
+  for (let i = 0; i < n; i += 1) {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    out += colSlices[c][r] ?? '';
+  }
+  return out;
+}
+
+const TAP_CODE_GRID = 'ABCDEFGHIJLMNOPQRSTUVWXYZ'; // C/K 共用（K 映射至 C）
+
+/** 敲擊密碼 5×5 編碼（Tap Code / Knock Code，C/K 合併，輸出 1-1 至 5-5 空白分隔）。 */
+export function tapCodeEncrypt(plaintext: string): string {
+  const pairs: string[] = [];
+  for (const raw of plaintext.toUpperCase()) {
+    const ch = raw === 'K' ? 'C' : raw;
+    const idx = TAP_CODE_GRID.indexOf(ch);
+    if (idx >= 0) {
+      const r = Math.floor(idx / 5) + 1;
+      const c = (idx % 5) + 1;
+      pairs.push(`${r}-${c}`);
+    }
+  }
+  return pairs.join(' ');
+}
+
+/** 敲擊密碼 5×5 解碼（支援 1-1 連字號格式與純數字對）。 */
+export function tapCodeDecrypt(code: string): string {
+  const hyphenMatches = Array.from(code.matchAll(/([1-5])\s*-\s*([1-5])/g));
+  if (hyphenMatches.length > 0) {
+    return hyphenMatches
+      .map((m) => TAP_CODE_GRID[(Number(m[1]) - 1) * 5 + (Number(m[2]) - 1)] ?? '')
+      .join('');
+  }
+  const digits = code.replace(/[^1-5]/g, '');
+  let out = '';
+  for (let i = 0; i + 1 < digits.length; i += 2) {
+    const r = Number(digits[i]) - 1;
+    const c = Number(digits[i + 1]) - 1;
+    out += TAP_CODE_GRID[r * 5 + c] ?? '';
+  }
+  return out;
+}
+
+/** 建立普萊費爾 5×5 密鑰方陣（I/J 合併為 I）。 */
+function buildPlayfairGrid(key: string): string[] {
+  const seen: string[] = [];
+  for (const raw of key.toUpperCase().replace(/[^A-Z]/g, '')) {
+    const ch = raw === 'J' ? 'I' : raw;
+    if (!seen.includes(ch)) seen.push(ch);
+  }
+  for (const ch of POLYBIUS_GRID) {
+    if (!seen.includes(ch)) seen.push(ch);
+  }
+  return seen;
+}
+
+/** 普萊費爾 5×5 雙字母加密（I/J 合併，遇重複雙字或奇數長度自動補 X/Z）。 */
+export function playfairEncrypt(plaintext: string, key: string): string {
+  const grid = buildPlayfairGrid(key);
+  const clean = plaintext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  if (!clean) return '';
+
+  const pairs: [string, string][] = [];
+  let i = 0;
+  while (i < clean.length) {
+    const a = clean[i];
+    const b = clean[i + 1];
+    if (!b || a === b) {
+      pairs.push([a, a === 'X' ? 'Z' : 'X']);
+      i += 1;
+    } else {
+      pairs.push([a, b]);
+      i += 2;
+    }
+  }
+
+  let out = '';
+  for (const [a, b] of pairs) {
+    const idx1 = grid.indexOf(a);
+    const idx2 = grid.indexOf(b);
+    const r1 = Math.floor(idx1 / 5);
+    const c1 = idx1 % 5;
+    const r2 = Math.floor(idx2 / 5);
+    const c2 = idx2 % 5;
+
+    if (r1 === r2) {
+      out += grid[r1 * 5 + ((c1 + 1) % 5)] + grid[r2 * 5 + ((c2 + 1) % 5)];
+    } else if (c1 === c2) {
+      out += grid[((r1 + 1) % 5) * 5 + c1] + grid[((r2 + 1) % 5) * 5 + c2];
+    } else {
+      out += grid[r1 * 5 + c2] + grid[r2 * 5 + c1];
+    }
+  }
+  return out;
+}
+
+/** 普萊費爾 5×5 雙字母解密（I/J 合併）。 */
+export function playfairDecrypt(ciphertext: string, key: string): string {
+  const grid = buildPlayfairGrid(key);
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  let out = '';
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const idx1 = grid.indexOf(clean[i]);
+    const idx2 = grid.indexOf(clean[i + 1]);
+    if (idx1 < 0 || idx2 < 0) continue;
+    const r1 = Math.floor(idx1 / 5);
+    const c1 = idx1 % 5;
+    const r2 = Math.floor(idx2 / 5);
+    const c2 = idx2 % 5;
+
+    if (r1 === r2) {
+      out += grid[r1 * 5 + ((c1 + 4) % 5)] + grid[r2 * 5 + ((c2 + 4) % 5)];
+    } else if (c1 === c2) {
+      out += grid[((r1 + 4) % 5) * 5 + c1] + grid[((r2 + 4) % 5) * 5 + c2];
+    } else {
+      out += grid[r1 * 5 + c2] + grid[r2 * 5 + c1];
+    }
+  }
+  return out;
+}
+
+/** 計算英文字母重合指數（Index of Coincidence；自然英文約 0.066，隨機均勻約 0.038）。 */
+export function indexOfCoincidence(text: string): number {
+  const counts: Record<string, number> = {};
+  let n = 0;
+  for (const ch of text.toUpperCase()) {
+    if (ALPHABET.includes(ch)) {
+      counts[ch] = (counts[ch] ?? 0) + 1;
+      n += 1;
+    }
+  }
+  if (n <= 1) return 0;
+  let num = 0;
+  for (const c of Object.values(counts)) num += c * (c - 1);
+  return num / (n * (n - 1));
+}
+
+/** 自動密碼學特徵分析（供工作台分析儀使用）。 */
+export function analyzeCiphertext(text: string): {
+  length: number;
+  letterCount: number;
+  ic: number;
+  topLetters: string[];
+  suggestion: string;
+} {
+  const trimmed = text.trim();
+  const lettersOnly = trimmed.toUpperCase().replace(/[^A-Z]/g, '');
+  const freq = letterFrequency(lettersOnly);
+  const topLetters = Object.entries(freq)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([k]) => k);
+  const ic = indexOfCoincidence(lettersOnly);
+
+  let suggestion = '標準英文字母密文，可嘗試凱薩位移或單表替換分析。';
+  if (/^[.\-\s/]+$/.test(trimmed) && trimmed.length > 0) {
+    suggestion = '偵測為點劃符號：極可能為摩斯電碼（Morse Code）。';
+  } else if (/^[AB\s]+$/i.test(trimmed) && lettersOnly.length >= 5 && lettersOnly.length % 5 === 0) {
+    suggestion = '僅含 A/B 且為 5 的倍數：符合培根五位元雙態碼（Baconian Cipher）。';
+  } else if (/^([0-9A-F]{2}\s*)+$/i.test(trimmed) && /[A-F]/i.test(trimmed)) {
+    suggestion = '偵測為成對十六進位碼：符合 Hex XOR 位元加密。';
+  } else if (/^[1-5]-[1-5](\s+[1-5]-[1-5])*$/.test(trimmed)) {
+    suggestion = '連字號 1–5 座標對：符合敲擊密碼（Tap Code / Knock Code，C/K 合併）。';
+  } else if (/^[1-5]{2}(\s+[1-5]{2})*$/.test(trimmed)) {
+    suggestion = '成對 1–5 數字座標：符合波利比奧斯 5×5 棋盤（Polybius Square）。';
+  } else if (/^\d+([\s\-]+\d+)*$/.test(trimmed)) {
+    suggestion = '純數字序列（1–26）：符合 A1Z26 字母序號編碼。';
+  } else if (lettersOnly.length >= 25 && ic >= 0.055) {
+    suggestion = `重合指數 IC=${ic.toFixed(3)} 接近英文常數（0.066），屬單表位移／替換或換位密碼。`;
+  } else if (lettersOnly.length >= 25 && ic < 0.055) {
+    suggestion = `重合指數 IC=${ic.toFixed(3)} 偏平坦，可能屬維吉尼亞多表或轉輪步進密碼。`;
+  }
+
+  return { length: trimmed.length, letterCount: lettersOnly.length, ic, topLetters, suggestion };
 }

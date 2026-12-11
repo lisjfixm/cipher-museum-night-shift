@@ -1,0 +1,1000 @@
+/* 密碼博物館夜班 v1.3.0 · 黑曜石 × 暖黃銅博物館玻璃擬態樣式系統 */
+
+:root {
+  --bg-obsidian: #0a0d13;
+  --glass-bg: rgba(13, 17, 25, 0.78);
+  --glass-strong: rgba(11, 15, 22, 0.92);
+  --glass-border: rgba(217, 164, 65, 0.28);
+  --glass-border-strong: rgba(217, 164, 65, 0.55);
+  --brass: #d9a441;
+  --brass-bright: #f2c96e;
+  --ivory: #ebe0c9;
+  --muted: rgba(235, 224, 201, 0.62);
+  --ok: #4ade80;
+  --danger: #f87171;
+  --radius: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.cm-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--ivory);
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+
+.cm-mono {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* 黑曜石關卡轉場淡入遮罩 */
+.cm-fade-curtain {
+  position: absolute;
+  inset: 0;
+  background: #07090e;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity 0.22s ease;
+}
+
+.cm-fade-curtain.active {
+  opacity: 0.78;
+}
+
+/* 極簡頂部懸浮狀態列 */
+.cm-topbar {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.cm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 13px;
+  color: var(--ivory);
+  pointer-events: auto;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+}
+
+.cm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.cm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--ivory);
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: border-color 0.16s, background 0.16s, transform 0.12s, color 0.16s;
+}
+
+.cm-icon-btn:hover {
+  border-color: var(--glass-border-strong);
+  background: rgba(25, 31, 44, 0.9);
+  color: var(--brass-bright);
+}
+
+.cm-icon-btn.active {
+  border-color: var(--brass);
+  background: rgba(217, 164, 65, 0.2);
+  color: var(--brass-bright);
+}
+
+/* 極簡頂部中央展間長廊指示條（1..7 展間紅綠燈狀態） */
+.cm-corridor-strip {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(10, 14, 21, 0.62);
+  border: 1px solid rgba(217, 164, 65, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.cm-corridor-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(235, 224, 201, 0.56);
+  border: 1px solid transparent;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.cm-corridor-node.current {
+  color: var(--brass-bright);
+  background: rgba(217, 164, 65, 0.16);
+  border-color: rgba(217, 164, 65, 0.5);
+}
+
+.cm-corridor-node.solved {
+  color: rgba(220, 252, 231, 0.88);
+}
+
+.cm-corridor-node.locked {
+  color: rgba(235, 224, 201, 0.3);
+}
+
+.cm-corridor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(248, 113, 113, 0.82);
+  box-shadow: 0 0 6px rgba(248, 113, 113, 0.45);
+  flex-shrink: 0;
+}
+
+.cm-corridor-dot.green,
+.cm-corridor-node.solved .cm-corridor-dot {
+  background: var(--ok);
+  box-shadow: 0 0 7px rgba(74, 222, 128, 0.65);
+}
+
+.cm-corridor-dot.red {
+  background: var(--danger);
+  box-shadow: 0 0 6px rgba(248, 113, 113, 0.55);
+}
+
+.cm-corridor-connector {
+  width: 8px;
+  height: 1px;
+  background: rgba(217, 164, 65, 0.24);
+  flex-shrink: 0;
+}
+
+/* 動態語境準星 */
+.cm-reticle-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 15;
+}
+
+.cm-reticle {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(235, 224, 201, 0.85);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+  transition: all 0.16s ease;
+}
+
+.cm-reticle.interactive {
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: 2px solid var(--brass-bright);
+  box-shadow: 0 0 12px rgba(217, 164, 65, 0.55);
+}
+
+.cm-reticle-label {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  font-size: 12px;
+  color: var(--brass-bright);
+  white-space: nowrap;
+  letter-spacing: 0.4px;
+}
+
+/* 準星鎖定密碼站時之黑曜石金懸浮輸入按鈕（桌面與行動觸控皆易點擊） */
+.cm-reticle-action-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(20, 24, 34, 0.94), rgba(11, 15, 22, 0.96));
+  border: 1.5px solid var(--brass-bright);
+  color: var(--brass-bright);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 18px rgba(217, 164, 65, 0.24);
+  transition: transform 0.14s ease, box-shadow 0.16s ease, background 0.16s ease, color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cm-reticle-action-btn:hover {
+  background: linear-gradient(135deg, #c99434, #9c6e1f);
+  color: #0e1015;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 24px rgba(242, 201, 110, 0.4);
+}
+
+.cm-reticle-action-btn:active {
+  transform: translateX(-50%) scale(0.96);
+}
+
+.cm-reticle-action-btn.touch {
+  bottom: 168px;
+}
+
+/* 門鎖綠燈解鎖微幅通知橫幅 */
+@keyframes cm-banner-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.cm-door-banner {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: min(92vw, 520px);
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(11, 24, 18, 0.9);
+  border: 1px solid rgba(74, 222, 128, 0.58);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(74, 222, 128, 0.2);
+  color: #bbf7d0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  pointer-events: none;
+  animation: cm-banner-in 0.24s ease-out both;
+}
+
+.cm-door-banner .cm-corridor-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--ok);
+  box-shadow: 0 0 9px rgba(74, 222, 128, 0.85);
+}
+
+/* 底部精簡互動條 */
+.cm-bottom-hud {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 600px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.cm-bottom-hud.touch {
+  bottom: 152px;
+}
+
+.cm-slots-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.cm-slot {
+  width: 28px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 164, 65, 0.35);
+  background: rgba(15, 19, 28, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ivory);
+  transition: all 0.14s;
+}
+
+.cm-slot.filled {
+  border-color: var(--brass);
+  background: rgba(217, 164, 65, 0.16);
+  color: var(--brass-bright);
+}
+
+.cm-slot.ok {
+  border-color: var(--ok);
+  background: rgba(74, 222, 128, 0.16);
+  color: var(--ok);
+}
+
+.cm-slot.wrong {
+  border-color: var(--danger);
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--danger);
+}
+
+/* 可摺疊精簡虛擬鍵盤 */
+.cm-keypad {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.cm-keypad-row {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.cm-key {
+  min-width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 164, 65, 0.25);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ivory);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.08s;
+}
+
+.cm-key:hover {
+  background: rgba(217, 164, 65, 0.2);
+  border-color: var(--brass-bright);
+  color: var(--brass-bright);
+}
+
+.cm-key:active {
+  transform: scale(0.94);
+}
+
+/* 360° 3D 模型鑑賞室底部控制列 */
+.cm-showcase-dock {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(94vw, 840px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.cm-showcase-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+}
+
+/* 工作台自動診斷器報告框 */
+.cm-analyzer-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(217, 164, 65, 0.1);
+  border: 1px solid var(--brass);
+}
+
+/* 工作台 v3 幾何／換位面板 */
+.cm-geo-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(217, 164, 65, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cm-geo-output {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.44);
+  border: 1px solid rgba(217, 164, 65, 0.24);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--brass-bright);
+  word-break: break-word;
+}
+
+.cm-tap-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cm-tap-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 164, 65, 0.2);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ivory);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.cm-tap-cell:hover {
+  border-color: var(--brass-bright);
+  background: rgba(217, 164, 65, 0.16);
+  color: var(--brass-bright);
+}
+
+.cm-tap-coord {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.cm-key-ranks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cm-key-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(217, 164, 65, 0.12);
+  border: 1px solid rgba(217, 164, 65, 0.3);
+  font-size: 11px;
+  color: var(--ivory);
+}
+
+.cm-key-rank-pill strong {
+  color: var(--brass-bright);
+}
+
+/* 館長典藏搜尋工具列 */
+.cm-codex-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cm-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 200px;
+  max-width: 280px;
+}
+
+.cm-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.cm-search-input {
+  padding-left: 30px;
+  padding-right: 28px;
+  height: 34px;
+  font-size: 12px;
+}
+
+.cm-search-clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ivory);
+  cursor: pointer;
+}
+
+.cm-search-clear:hover {
+  background: rgba(217, 164, 65, 0.22);
+  color: var(--brass-bright);
+}
+
+.cm-prompt-chip {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid rgba(235, 224, 201, 0.14);
+  font-size: 12px;
+  color: var(--muted);
+  backdrop-filter: blur(10px);
+  text-align: center;
+}
+
+.cm-hint-banner {
+  max-width: 100%;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(30, 24, 14, 0.92);
+  border: 1px solid rgba(217, 164, 65, 0.55);
+  font-size: 13px;
+  color: #f6dca0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+/* 主按鈕 */
+.cm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: rgba(22, 28, 39, 0.92);
+  color: var(--ivory);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: all 0.15s;
+}
+
+.cm-btn:hover {
+  border-color: var(--brass);
+  color: var(--brass-bright);
+  background: rgba(32, 40, 56, 0.96);
+}
+
+.cm-btn.primary {
+  background: linear-gradient(135deg, #c99434, #9c6e1f);
+  border-color: #f0c96d;
+  color: #0e1015;
+}
+
+.cm-btn.primary:hover {
+  filter: brightness(1.1);
+  color: #0e1015;
+}
+
+.cm-btn.emerald {
+  background: linear-gradient(135deg, #1b5e3c, #13422b);
+  border-color: #4ade80;
+  color: #dcfce7;
+}
+
+.cm-btn.danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+/* 大廳玻璃擬態介面 */
+.cm-lobby {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: radial-gradient(circle at 50% 35%, rgba(14, 18, 28, 0.45), rgba(7, 9, 14, 0.84));
+  overflow-y: auto;
+}
+
+.cm-lobby-card {
+  width: min(95vw, 960px);
+  padding: 26px 28px;
+  border-radius: 16px;
+  background: rgba(11, 15, 23, 0.82);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cm-lobby-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+/* 6 展區平衡式博物館網格（桌面 3 欄 / 平板 2 欄 / 行動 1 欄） */
+.cm-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cm-chapter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 15px;
+  border-radius: 12px;
+  background: rgba(18, 23, 34, 0.84);
+  border: 1px solid rgba(217, 164, 65, 0.24);
+  color: var(--ivory);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s, border-color 0.16s, background 0.16s;
+}
+
+.cm-chapter-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--brass-bright);
+  background: rgba(28, 35, 50, 0.92);
+}
+
+.cm-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cm-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--brass), var(--brass-bright));
+  border-radius: 99px;
+}
+
+/* 側滑工作台抽屜 */
+.cm-drawer {
+  position: absolute;
+  top: 62px;
+  right: 16px;
+  bottom: 16px;
+  width: min(92vw, 435px);
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border-strong);
+  backdrop-filter: blur(18px);
+  box-shadow: -12px 12px 44px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.cm-drawer-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(217, 164, 65, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cm-drawer-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cm-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cm-tab {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(235, 224, 201, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cm-tab.active {
+  border-color: var(--brass);
+  background: rgba(217, 164, 65, 0.18);
+  color: var(--brass-bright);
+}
+
+/* 全館控制台彈窗 */
+.cm-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(6, 9, 14, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cm-modal {
+  width: min(95vw, 840px);
+  max-height: 86vh;
+  border-radius: 16px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cm-input,
+.cm-textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 164, 65, 0.3);
+  background: rgba(8, 11, 17, 0.88);
+  color: var(--ivory);
+  font-size: 13px;
+  outline: none;
+}
+
+.cm-input:focus,
+.cm-textarea:focus {
+  border-color: var(--brass-bright);
+}
+
+/* 成就解鎖浮動通知 */
+.cm-toast {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.95);
+  border: 1px solid var(--brass-bright);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  color: var(--brass-bright);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .cm-chapter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cm-corridor-strip {
+    top: 56px;
+  }
+  .cm-door-banner {
+    top: 94px;
+  }
+}
+
+@media (max-width: 640px) {
+  .cm-topbar {
+    top: 8px;
+    left: 10px;
+    right: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .cm-pill {
+    white-space: nowrap;
+    font-size: 12px;
+    padding: 5px 10px;
+    gap: 5px;
+  }
+  .cm-icon-btn {
+    height: 32px;
+    min-width: 32px;
+    padding: 0 7px;
+  }
+  .cm-corridor-strip {
+    top: 50px;
+    padding: 4px 8px;
+    gap: 2px;
+  }
+  .cm-corridor-node {
+    padding: 2px 4px;
+    font-size: 10px;
+  }
+  .cm-corridor-connector {
+    width: 5px;
+  }
+  .cm-door-banner {
+    top: 86px;
+    font-size: 12px;
+    padding: 8px 14px;
+  }
+  .cm-reticle-action-btn {
+    bottom: 84px;
+    min-height: 46px;
+    padding: 11px 24px;
+    font-size: 14px;
+  }
+  .cm-lobby-card {
+    padding: 18px;
+  }
+  .cm-chapter-grid {
+    grid-template-columns: 1fr;
+  }
+  .cm-search-wrap {
+    max-width: none;
+    width: 100%;
+  }
+  .cm-icon-btn span.cm-hide-sm {
+    display: none;
+  }
+  .cm-slot {
+    width: 22px;
+    height: 28px;
+    font-size: 14px;
+  }
+  .cm-key {
+    min-width: 26px;
+    height: 28px;
+    font-size: 11px;
+  }
+  .cm-drawer {
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 100vw;
+    max-width: 100vw;
+    border-radius: 0;
+    z-index: 45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-door-banner {
+    animation: none;
+  }
+}
+
+/* v1.3.0 走廊節點暗黑玻璃修正與 3D 實體鍵盤避讓 */
+.cm-corridor-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(14, 18, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 0.16s, background 0.16s, color 0.16s;
+}
+.cm-corridor-node.current {
+  border-color: var(--brass);
+  background: rgba(217, 164, 65, 0.18);
+  color: var(--brass-bright);
+}
+.cm-corridor-node.open {
+  border-color: rgba(54, 201, 120, 0.55);
+  color: #a8f0c6;
+}
+.cm-corridor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e04848;
+  box-shadow: 0 0 6px rgba(224, 72, 72, 0.8);
+}
+.cm-corridor-node.open .cm-corridor-dot {
+  background: #36c978;
+  box-shadow: 0 0 6px rgba(54, 201, 120, 0.85);
+}
+.cm-bottom-hud.kb3d-active {
+  bottom: auto;
+  top: 98px;
+}
+.cm-bottom-hud.kb3d-active .cm-prompt-chip {
+  display: none;
+}

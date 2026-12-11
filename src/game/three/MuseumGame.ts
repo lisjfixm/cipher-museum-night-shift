@@ -1,18 +1,43 @@
 import * as THREE from 'three';
-import type { ChapterDef, PuzzleLevel } from '../types';
+import type { ChapterDef, GameSettings, MachineKind, PuzzleLevel } from '../types';
 import { normalize } from '../crypto/cipher';
 import { drawToolWall } from '../data/toolData';
 import { sfx } from '../audio/sfx';
+import {
+  disposeAllCachedTextures,
+  getLetterTileTexture,
+  getMarbleFloorTexture,
+  getParquetTexture,
+  getWallPanelTexture,
+  makeButtonCapTexture,
+  makePuzzleWallTexture,
+} from './textures';
+import {
+  buildAstrolabeTower,
+  buildGrandfatherClock,
+  buildHallExhibits,
+  buildHeroMachine,
+  buildShowcasePedestal,
+  type AnimatedMachineRig,
+  type AstrolabeTowerRig,
+  type GrandfatherClockRig,
+} from './models';
+import { Keyboard3DRig } from './keyboard3d';
 
 export type MachineStatus = 'idle' | 'wrong' | 'ok';
+export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'submit' | 'back' | 'clear';
+export type ShowcaseKind = MachineKind | 'clock';
 
 export interface LevelUIState {
-  screen: 'lobby' | 'level';
+  screen: 'lobby' | 'level' | 'showcase';
+  chapterIndex: number;
   chapterName: string;
   chapterSubtitle: string;
+  chapterEra: string;
   levelId: string;
   levelTitle: string;
   answerLabel: string;
+  answerLength: number;
   input: string;
   status: MachineStatus;
   prompt: string;
@@ -20,26 +45,146 @@ export interface LevelUIState {
   levelIndex: number;
   levelCount: number;
   hint: boolean;
-  focused: 'none' | 'machine' | 'door' | 'tool' | 'submit' | 'back';
+  focused: InteractKind;
+  hovered: InteractKind;
   doorOpen: boolean;
+  inspecting: 'none' | 'wall' | 'tool';
+  flashlightOn: boolean;
+  elapsedSec: number;
+  isLastLevel: boolean;
+  // v1.3.0 連通展間與準星聚焦／3D 鍵盤狀態
+  canFocusInput?: boolean;
+  currentRoomIndex?: number;
+  doorStates?: boolean[];
+  keyboard3dOpen?: boolean;
 }
 
 interface GameCallbacks {
   onUI: (state: LevelUIState) => void;
-  onSolved: (levelId: string, chapter: number, levelIndex: number, answer: string) => void;
+  onSolved: (
+    levelId: string,
+    chapter: number,
+    levelIndex: number,
+    answer: string,
+    meta: { timeSec: number; attempts: number; codexUnlockId?: string },
+  ) => void;
+  onChapterComplete: (chapterIndex: number) => void;
+  onInspectUsed?: () => void;
+  onFlashlightUsed?: () => void;
 }
 
-const BOOTH_W = 6;
-const BOOTH_D = 6;
-const WALL_H = 3.2;
-// 玻璃後方的大展廳：地板下沉，天花板與隔間同高。
-const HALL_FLOOR = -0.6;
-const HALL_W = 16;
-const HALL_BACK = 15;
+interface CorridorDoorRig {
+  group: THREE.Group;
+  pivot: THREE.Group;
+  wheel: THREE.Group;
+  lampBulbMat: THREE.MeshStandardMaterial;
+  lampLight: THREE.PointLight;
+  update: (openProgress: number, isOpen: boolean, elapsed: number) => void;
+}
+
+interface RoomInstance {
+  index: number;
+  centerX: number;
+  level: PuzzleLevel;
+  input: string;
+  status: MachineStatus;
+  attempts: number;
+  elapsed: number;
+  doorOpen: boolean;
+  openProgress: number;
+  hintActive: boolean;
+  hintSent: boolean;
+  solvedNotified: boolean;
+  machineRig: AnimatedMachineRig;
+  doorRig: CorridorDoorRig;
+  clockRig: GrandfatherClockRig | null;
+  answerTiles: { mesh: THREE.Mesh; baseY: number; pop: number; lastKey: string }[];
+  buttonMeshes: Map<string, { mesh: THREE.Mesh; baseY: number; press: number }>;
+}
+
+const BOOTH_W = 6.2;
+const BOOTH_D = 6.2;
+const ROOM_SPACING = 8.4;
+const WALL_H = 3.35;
+const DOOR_Z = 0.85;
+const DOOR_W = 1.5;
+const DOOR_H = 2.42;
+const DOOR_OPEN_DURATION = 1.4;
+const HALL_FLOOR = -0.65;
+const HALL_BACK = 15.5;
 const HALL_DEPTH = HALL_BACK - BOOTH_D / 2;
 const HALL_CENTER_Z = (BOOTH_D / 2 + HALL_BACK) / 2;
 
-function stdMaterial(color: number | THREE.Color, roughness = 0.9, metalness = 0): THREE.MeshStandardMaterial {
+const LAMP_LOCKED_HEX = 0xe04848;
+const LAMP_UNLOCKED_HEX = 0x36c978;
+
+const SHOWCASE_ACCENTS: Record<ShowcaseKind, number> = {
+  typewriter: 0xd9a441,
+  dial: 0xc99652,
+  bricks: 0xc8a464,
+  rotor: 0x7cb7ff,
+  vault: 0xf0b84c,
+  observatory: 0x60a5fa,
+  clock: 0xd9a441,
+};
+
+interface GrandHallIntro {
+  hallName: string;
+  lines: string[];
+}
+
+const GRAND_HALL_INTROS: Record<number, GrandHallIntro> = {
+  1: {
+    hallName: '活版印刷與報業隱寫大廳',
+    lines: [
+      '下方下沉大展廳復原二十世紀初報社排版暗房與電報發訊長廊，',
+      '中央星盤塔匯聚藏頭詩、異常字距與摩斯邊框等古典隱寫文物，',
+      '見證資訊藏匿於日常鉛字報頁之間的黃金時代。',
+    ],
+  },
+  2: {
+    hallName: '羅馬元老院與凱撒移位碑廊',
+    lines: [
+      '下沉石砌柱廊典藏羅塞塔石碑複製品、斯巴達密碼棒與青銅星盤，',
+      '自高盧戰記以降，古典軍事密碼以字母偏移與環狀刻度守護軍令，',
+      '在宏偉石柱之間開啟系統化加密的歷史序章。',
+    ],
+  },
+  3: {
+    hallName: '文藝復興修道院替換密碼長廳',
+    lines: [
+      '觀景玻璃之外的下沉大廳陳列羊皮紙手抄本與活字替換密碼盤，',
+      '十五世紀學者透過單表替換、關鍵字表與波利比奧斯方陣，',
+      '將語言結構編織成層層交錯的符號迷宮。',
+    ],
+  },
+  4: {
+    hallName: '精密鐘錶與機電轉輪密碼大廳',
+    lines: [
+      '下沉大展廳矗立著古鐘齒輪紀念碑與多表轉輪機構原寸模型，',
+      '隨著維吉尼亞方陣演化為步進式機電轉輪密碼機，',
+      '每一次鍵擊都在齒輪嚙合間重新洗牌整座字母宇宙。',
+    ],
+  },
+  5: {
+    hallName: '國家黃金密碼總庫核心展廳',
+    lines: [
+      '腳下深沉的總庫大廳守護著博物館最高等級的複合加密典藏，',
+      '五環真空管密碼原型機與星盤塔交輝映照於大理石穹頂之下，',
+      '唯有精通隱寫、移位與數論破譯者方能開啟終極金門。',
+    ],
+  },
+  6: {
+    hallName: '星象觀測與現代密碼學殿堂',
+    lines: [
+      '下沉星象大廳映照著天球軌道與多維加密矩陣的幾何結構，',
+      '串聯古典方陣換位、敲擊碼與近代資訊編碼的演進脈絡，',
+      '每一道展廳光束皆記錄著人類守護秘密的智慧結晶。',
+    ],
+  },
+};
+
+function stdMaterial(color: number | THREE.Color, roughness = 0.85, metalness = 0.05): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness });
 }
 
@@ -47,51 +192,264 @@ function dim(color: number, factor: number): THREE.Color {
   return new THREE.Color(color).multiplyScalar(factor);
 }
 
-/** 單字磚字母貼圖（快取重複使用）。 */
-function letterTexture(ch: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#10130f';
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.fillStyle = '#e8dcc2';
-  ctx.font = 'bold 72px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(ch, 64, 70);
-  const tex = new THREE.CanvasTexture(c);
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function shortestAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
 }
 
-function makeTextTexture(lines: { text: string; italic: number[] }[], accent: string, width = 1024, height = 512): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#14100b';
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = '#e8dcc2';
-  ctx.font = '34px "Noto Sans TC", monospace';
-  ctx.textBaseline = 'middle';
-  const lineHeight = Math.min(56, height / (lines.length + 1));
-  lines.forEach((line, i) => {
-    const y = lineHeight * (i + 1);
-    let x = 60;
-    const chars = line.text.split('');
-    chars.forEach((ch, idx) => {
-      const isMarked = line.italic.includes(idx);
-      ctx.fillStyle = isMarked ? accent : '#e8dcc2';
-      ctx.font = isMarked ? 'italic 700 34px "Noto Sans TC", monospace' : '34px "Noto Sans TC", monospace';
-      ctx.fillText(ch, x, y);
-      x += ctx.measureText(ch).width + 2;
-    });
+function buildLightweightChandelier(wallH: number, accent: number): THREE.Group {
+  const lamp = new THREE.Group();
+  const brass = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.34, metalness: 0.8 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.48, metalness: 0.62 });
+
+  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.1, 0.07, 14), brass);
+  canopy.position.y = wallH - 0.035;
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.32, 8), dark);
+  rod.position.y = wallH - 0.2;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.018, 8, 20), brass);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = wallH - 0.36;
+
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.3), brass);
+    arm.position.set(Math.cos(a) * 0.16, wallH - 0.4, Math.sin(a) * 0.16);
+    arm.rotation.y = -a + Math.PI / 2;
+    lamp.add(arm);
+  }
+
+  const shadeMat = new THREE.MeshStandardMaterial({
+    color: 0x252a32,
+    roughness: 0.42,
+    metalness: 0.58,
+    side: THREE.DoubleSide,
   });
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 8;
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.24, 20, 1, true), shadeMat);
+  shade.position.y = wallH - 0.48;
+  const shadeTrim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.015, 8, 24), brass);
+  shadeTrim.rotation.x = Math.PI / 2;
+  shadeTrim.position.y = wallH - 0.6;
+
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffe8a3,
+    emissive: 0xffd25a,
+    emissiveIntensity: 1.9,
+    roughness: 0.3,
+  });
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 12), bulbMat);
+  bulb.position.y = wallH - 0.58;
+
+  lamp.add(canopy, rod, collar, shade, shadeTrim, bulb);
+  return lamp;
+}
+
+function buildCorridorDoor(accent: number, isFinalExit: boolean): CorridorDoorRig {
+  const group = new THREE.Group();
+  const brass = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.3, metalness: 0.82 });
+  const darkBronze = new THREE.MeshStandardMaterial({ color: 0x252830, roughness: 0.44, metalness: 0.66 });
+  const doorWood = new THREE.MeshStandardMaterial({
+    color: isFinalExit ? 0x3b2a14 : 0x362417,
+    roughness: 0.56,
+    metalness: 0.22,
+  });
+  const insetWood = new THREE.MeshStandardMaterial({ color: 0x241810, roughness: 0.64, metalness: 0.14 });
+
+  // 門框柱與上橫樑（留出 1.5m x 2.42m 淨通行門洞）
+  const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.24, DOOR_H + 0.14, 0.14), brass);
+  jambL.position.set(0, (DOOR_H + 0.14) / 2, -DOOR_W / 2 - 0.07);
+  const jambR = jambL.clone();
+  jambR.position.z = DOOR_W / 2 + 0.07;
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, DOOR_W + 0.28), brass);
+  lintel.position.set(0, DOOR_H + 0.08, 0);
+  group.add(jambL, jambR, lintel);
+
+  // 門頂精雕 3D 狀態指示燈座（鎖定紅燈 #e04848 -> 解鎖綠燈 #36c978）
+  const housingPlate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.44), darkBronze);
+  housingPlate.position.set(-0.14, DOOR_H + 0.28, 0);
+  const housingRim = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.08, 18), brass);
+  housingRim.rotation.z = Math.PI / 2;
+  housingRim.position.set(-0.18, DOOR_H + 0.28, 0);
+
+  // 燈罩保護銅環
+  const cageRing = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.012, 8, 20), brass);
+  cageRing.rotation.y = Math.PI / 2;
+  cageRing.position.set(-0.23, DOOR_H + 0.28, 0);
+
+  const lampBulbMat = new THREE.MeshStandardMaterial({
+    color: LAMP_LOCKED_HEX,
+    emissive: LAMP_LOCKED_HEX,
+    emissiveIntensity: 1.85,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const lampBulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 14), lampBulbMat);
+  lampBulb.position.set(-0.22, DOOR_H + 0.28, 0);
+
+  const lampLight = new THREE.PointLight(LAMP_LOCKED_HEX, 1.35, 5.2, 1.45);
+  lampLight.position.set(-0.46, DOOR_H + 0.26, 0);
+  group.add(housingPlate, housingRim, cageRing, lampBulb, lampLight);
+
+  // 門軸樞紐（位於 z = -DOOR_W / 2 + 0.04，開啟時順時針旋轉 +1.52 rad 收入右側連廊前牆）
+  const leafW = DOOR_W - 0.08;
+  const leafH = DOOR_H - 0.04;
+  const pivot = new THREE.Group();
+  pivot.position.set(0.06, 0, -leafW / 2);
+  group.add(pivot);
+
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.14, leafH, leafW), doorWood);
+  leaf.position.set(0, leafH / 2, leafW / 2);
+  leaf.userData.kind = 'door';
+  pivot.add(leaf);
+
+  // 雙面精雕黃銅門框與鑲板（從本展間與下一個展間回望皆完整美觀）
+  for (const py of [0.64, 1.66]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.78, leafW - 0.34), brass);
+    panel.position.set(0, py, leafW / 2);
+    const inset = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.66, leafW - 0.46), insetWood);
+    inset.position.set(0, py, leafW / 2);
+    pivot.add(panel, inset);
+  }
+
+  // 四輻黃銅保險庫旋轉輪盤
+  const wheel = new THREE.Group();
+  wheel.position.set(-0.12, 1.18, leafW * 0.76);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.024, 10, 24), brass);
+  rim.rotation.y = Math.PI / 2;
+  wheel.add(rim);
+  for (let i = 0; i < 4; i += 1) {
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.32, 8), brass);
+    spoke.rotation.x = (i / 4) * Math.PI;
+    wheel.add(spoke);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 12), brass);
+  hub.rotation.z = Math.PI / 2;
+  wheel.add(hub);
+  pivot.add(wheel);
+
+  return {
+    group,
+    pivot,
+    wheel,
+    lampBulbMat,
+    lampLight,
+    update(openProgress: number, isOpen: boolean, elapsed: number) {
+      const t = Math.max(0, Math.min(1, openProgress));
+      // 三次緩動曲線（smoothstep），呈現沉重博物館大門緩慢推開的質感
+      const eased = t * t * (3 - 2 * t);
+      pivot.rotation.y = eased * 1.52;
+      wheel.rotation.x = eased * Math.PI * 1.6;
+
+      const targetHex = isOpen ? LAMP_UNLOCKED_HEX : LAMP_LOCKED_HEX;
+      lampBulbMat.color.setHex(targetHex);
+      lampBulbMat.emissive.setHex(targetHex);
+      lampBulbMat.emissiveIntensity = isOpen
+        ? 1.85 + Math.sin(elapsed * 2.4) * 0.25
+        : 1.55 + Math.sin(elapsed * 3.8) * 0.3;
+      lampLight.color.setHex(targetHex);
+      lampLight.intensity = isOpen ? 1.55 : 1.15;
+    },
+  };
+}
+
+function makeRearGlassSignageTexture(
+  chapter: ChapterDef,
+  roomIndex: number,
+  totalRooms: number,
+  accentHex: string,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 460;
+  const ctx = c.getContext('2d')!;
+
+  // 霧面黑曜石玻璃底板
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, 460);
+  bgGrad.addColorStop(0, 'rgba(13, 17, 25, 0.94)');
+  bgGrad.addColorStop(1, 'rgba(9, 12, 18, 0.96)');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1024, 460);
+
+  // 外框雙金線
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(14, 14, 996, 432);
+  ctx.strokeStyle = 'rgba(255, 240, 200, 0.24)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(24, 24, 976, 412);
+
+  // 頂部導視列（← 前序展間 / ▼ 中央下沉大展廳 / 下一展間 →）
+  ctx.fillStyle = 'rgba(217, 164, 65, 0.14)';
+  ctx.fillRect(26, 26, 972, 62);
+  ctx.strokeStyle = 'rgba(217, 164, 65, 0.35)';
+  ctx.beginPath();
+  ctx.moveTo(26, 88);
+  ctx.lineTo(998, 88);
+  ctx.stroke();
+
+  const prevId = roomIndex > 0 ? chapter.levels[roomIndex - 1].id : '';
+  const nextId = roomIndex + 1 < totalRooms ? chapter.levels[roomIndex + 1].id : '';
+  const leftDir = roomIndex > 0 ? `← 前序展間 (${prevId})` : '◆ 本章起點展間';
+  const centerDir = '▼ 中央下沉大展廳';
+  const rightDir = roomIndex + 1 < totalRooms ? `下一展間 (${nextId}) →` : '章節出口大門 →';
+
+  ctx.font = '600 24px "Noto Sans TC", "IBM Plex Mono", sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = roomIndex > 0 ? '#f3dfb0' : '#9ca3af';
+  ctx.textAlign = 'left';
+  ctx.fillText(leftDir, 46, 57);
+
+  ctx.fillStyle = accentHex;
+  ctx.textAlign = 'center';
+  ctx.fillText(centerDir, 512, 57);
+
+  ctx.fillStyle = '#f3dfb0';
+  ctx.textAlign = 'right';
+  ctx.fillText(rightDir, 978, 57);
+
+  // 大展廳名稱與歷史年代
+  const intro = GRAND_HALL_INTROS[chapter.index] ?? {
+    hallName: `${chapter.name}字展區下沉大展廳`,
+    lines: [
+      '觀景玻璃之外的下沉大展廳典藏本展區代表性密碼文物與星盤塔，',
+      '沿著連通展間逐一破譯牆面謎題並開啟保險庫大門，',
+      '即可步行穿越整座夜班長廊並自由回溯已解鎖展間。',
+    ],
+  };
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f8ecd0';
+  ctx.font = '700 38px "Noto Serif TC", "Noto Sans TC", serif';
+  ctx.fillText(`第 ${chapter.index} 展區 · ${intro.hallName}`, 512, 152);
+
+  ctx.fillStyle = accentHex;
+  ctx.font = '600 22px "IBM Plex Mono", "Noto Sans TC", sans-serif';
+  ctx.fillText(`${chapter.era}  ·  ${chapter.subtitle}  ·  展間 ${roomIndex + 1}/${totalRooms}`, 512, 200);
+
+  // 分隔金線
+  ctx.strokeStyle = 'rgba(217, 164, 65, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(160, 232);
+  ctx.lineTo(864, 232);
+  ctx.stroke();
+
+  // 2–3 行下沉大展廳建築與密碼學導覽簡介
+  ctx.fillStyle = '#dde4ef';
+  ctx.font = '400 25px "Noto Sans TC", sans-serif';
+  intro.lines.forEach((line, idx) => {
+    ctx.fillText(line, 512, 278 + idx * 44);
+  });
+
+  // 底部展間編號銘印
+  ctx.fillStyle = 'rgba(217, 164, 65, 0.72)';
+  ctx.font = '600 18px "IBM Plex Mono", sans-serif';
+  ctx.fillText(`CIPHER MUSEUM GRAND HALL  ·  GALLERY ${chapter.levels[roomIndex].id}`, 512, 418);
+
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -103,38 +461,78 @@ export class MuseumGame {
   private camera!: THREE.PerspectiveCamera;
   private clock = new THREE.Clock();
   private raf = 0;
-  private disposables: { dispose(): void }[] = [];
+  private roomTextures: THREE.Texture[] = [];
 
   private chapter: ChapterDef | null = null;
+  private rooms: RoomInstance[] = [];
   private levelIndex = 0;
   private level: PuzzleLevel | null = null;
   private input = '';
   private status: MachineStatus = 'idle';
-  private focused: 'none' | 'machine' | 'door' | 'tool' | 'submit' | 'back' = 'none';
-  private wrongCount = 0;
+  private focused: InteractKind = 'none';
+  private hovered: InteractKind = 'none';
+  private canFocusInput = false;
+  private attempts = 0;
+  private levelElapsed = 0;
+  private lastTimerPush = 0;
   private idleTimer = 0;
   private hintActive = false;
   private hintSent = false;
   private doorOpen = false;
+  private overlayOpen = false;
+  private chapterCompleteTriggered = false;
 
+  // 攝影機、檢視縮放與密碼機聚焦平滑對準
   private yaw = 0;
-  private pitch = -0.1;
+  private pitch = -0.06;
+  private baseEyeY = 1.6;
+  private bobPhase = 0;
+  private inspecting: 'none' | 'wall' | 'tool' = 'none';
+  private inspectReturning = false;
+  private focusAligning = false;
+  private savedCamPos = new THREE.Vector3(0, 1.6, 1.55);
+  private savedYaw = 0;
+  private savedPitch = -0.06;
+  private shakeTimer = 0;
+
+  // 3D 彈出式機械鍵盤（附著於攝影機）
+  private keyboard3d!: Keyboard3DRig;
+
+  // 360° 3D 模型鑑賞室狀態
+  private showcaseMode = false;
+  private showcaseKind: ShowcaseKind = 'typewriter';
+  private showcaseAutoRotate = true;
+  private showcaseYaw = 0.45;
+  private showcasePitch = 0.34;
+  private showcaseDist = 2.85;
+  private showcaseDragging = false;
+  private showcaseLastPtr = { x: 0, y: 0 };
+  private showcaseMachineRig: AnimatedMachineRig | null = null;
+  private showcaseClockRig: GrandfatherClockRig | null = null;
+  private showcaseDemoCounter = 0;
+
+  // 隨身手電筒與動態跟隨展間主燈（控制總點光源數以確保 WebGL 60FPS）
+  private flashlightOn = false;
+  private flashlight!: THREE.SpotLight;
+  private flashlightTarget!: THREE.Object3D;
+  private activeDeskLight: THREE.PointLight | null = null;
+  private activeChandelierLight: THREE.PointLight | null = null;
+  private hallFollowLight: THREE.PointLight | null = null;
+
+  // 設定參數
+  private sensitivity = 1.0;
+  private reducedMotion = false;
+
+  // 輸入與互動
   private keys = new Set<string>();
   private raycaster = new THREE.Raycaster();
   private interactables: THREE.Object3D[] = [];
   private roomGroup: THREE.Group | null = null;
-  private tower: THREE.Group | null = null;
-  private doorMesh: THREE.Mesh | null = null;
-  private machineMesh: THREE.Mesh | null = null;
+  private dustPoints: THREE.Points | null = null;
+  private towerRig: AstrolabeTowerRig | null = null;
 
-  // 3D 操作台：答案字磚槽與實體按鈕
-  private tileSlots: THREE.Mesh[] = [];
-  private answerTiles: THREE.Mesh[] = [];
-
-  // 觸控狀態
+  // 觸控視角狀態
   private moveAxis = { x: 0, z: 0 };
-  private joyPointerId: number | null = null;
-  private joyOrigin = { x: 0, y: 0 };
   private lookPointerId: number | null = null;
   private lastLook = { x: 0, y: 0 };
   private tapStart = { x: 0, y: 0, t: 0 };
@@ -146,37 +544,114 @@ export class MuseumGame {
     (window as unknown as Record<string, unknown>).__cipherGame = this;
     this.initRenderer();
     this.bindEvents();
+    this.buildLobbyDiorama();
   }
 
-  debugState(): { focused: string; input: string; interactables: number; status: MachineStatus } {
-    return { focused: this.focused, input: this.input, interactables: this.interactables.length, status: this.status };
+  private get activeRoom(): RoomInstance | null {
+    return this.rooms[this.levelIndex] ?? null;
+  }
+
+  debugState() {
+    return {
+      screen: this.showcaseMode ? 'showcase' : this.chapter ? 'level' : 'lobby',
+      chapter: this.chapter?.index ?? 0,
+      levelId: this.level?.id ?? '',
+      currentRoomIndex: this.levelIndex,
+      doorStates: this.rooms.map((r) => r.doorOpen),
+      canFocusInput: this.canFocusInput,
+      keyboard3dOpen: this.keyboard3d?.isOpen() ?? false,
+      focused: this.focused,
+      hovered: this.hovered,
+      input: this.input,
+      interactables: this.interactables.length,
+      status: this.status,
+      doorOpen: this.doorOpen,
+      inspecting: this.inspecting,
+      flashlightOn: this.flashlightOn,
+      showcaseKind: this.showcaseMode ? this.showcaseKind : null,
+    };
+  }
+
+  applySettings(settings: GameSettings): void {
+    this.sensitivity = settings.sensitivity;
+    this.reducedMotion = settings.reducedMotion;
+    if (this.camera) {
+      this.camera.fov = settings.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.renderer) {
+      const cap = settings.quality === 'high' ? 2 : 1.25;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+    }
+    sfx.configure({
+      sfxVolume: settings.sfxVolume,
+      ambientVolume: settings.ambientVolume,
+      muted: settings.muted,
+    });
+  }
+
+  setOverlayOpen(open: boolean): void {
+    this.overlayOpen = open;
+    if (open) {
+      this.keys.clear();
+      this.exitPointerLockSafe();
+    }
+  }
+
+  private exitPointerLockSafe(): void {
+    try {
+      if (document.pointerLockElement) document.exitPointerLock?.();
+    } catch {
+      // ignore
+    }
   }
 
   private initRenderer(): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, this.container.clientWidth / this.container.clientHeight, 0.1, 100);
-    this.camera.position.set(0, 1.6, 1.5);
+    this.scene.background = new THREE.Color(0x0b0e14);
+    this.camera = new THREE.PerspectiveCamera(68, w / h, 0.08, 120);
+    this.camera.position.set(0, this.baseEyeY, 1.55);
+    this.camera.up.set(0, 1, 0);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    // 將攝影機加入場景以渲染掛載其上的 3D 彈出式機械鍵盤
+    this.scene.add(this.camera);
 
-    const ambient = new THREE.AmbientLight(0x8899aa, 0.95);
-    const main = new THREE.PointLight(0xffe6b0, 1.8, 18);
-    main.position.set(0, 2.6, -1);
-    this.scene.add(ambient, main);
+    this.keyboard3d = new Keyboard3DRig();
+    this.camera.add(this.keyboard3d.group);
+
+    const hemi = new THREE.HemisphereLight(0xdce6f5, 0x3a2c1e, 1.2);
+    const ambient = new THREE.AmbientLight(0x9aa8ba, 0.78);
+    const corridorDir = new THREE.DirectionalLight(0xffe7bd, 0.75);
+    corridorDir.position.set(12, 16, 8);
+    this.scene.add(hemi, ambient, corridorDir);
+
+    // 隨身手電筒 SpotLight
+    this.flashlight = new THREE.SpotLight(0xfff1d0, 0, 14, Math.PI / 5.5, 0.5, 1.4);
+    this.flashlightTarget = new THREE.Object3D();
+    this.scene.add(this.flashlight, this.flashlightTarget);
+    this.flashlight.target = this.flashlightTarget;
 
     window.addEventListener('resize', this.onResize);
     this.loop();
   }
 
   private onResize = (): void => {
-    if (!this.renderer) return;
-    this.camera.aspect = this.container.clientWidth / this.container.clientHeight;
+    if (!this.renderer || !this.container) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.setSize(w, h);
   };
 
   private bindEvents(): void {
@@ -188,121 +663,458 @@ export class MuseumGame {
     this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
     this.renderer.domElement.addEventListener('pointercancel', this.onPointerUp);
+    this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: false });
     this.renderer.domElement.style.touchAction = 'none';
   }
 
-  // ---- 觸控介面（供 React 虛擬搖桿／拖曳視角呼叫）----
+  // ---- 360° 3D 模型鑑賞室 ----
 
-  /** 設定移動軸：x 右側為正、z 前方為正，範圍 -1～1。 */
+  enterShowcase(kind: ShowcaseKind = 'vault'): void {
+    this.exitPointerLockSafe();
+    this.keyboard3d.setOpen(false);
+    this.chapter = null;
+    this.level = null;
+    this.rooms = [];
+    this.showcaseMode = true;
+    this.showcaseKind = kind;
+    this.showcaseYaw = 0.45;
+    this.showcasePitch = 0.34;
+    this.showcaseDist = kind === 'clock' ? 3.55 : 2.85;
+    this.showcaseDragging = false;
+    this.buildShowcaseScene();
+  }
+
+  setShowcaseModel(kind: ShowcaseKind): void {
+    this.showcaseKind = kind;
+    this.showcaseDist = kind === 'clock' ? 3.55 : 2.85;
+    if (this.showcaseMode) this.buildShowcaseScene();
+  }
+
+  setShowcaseAutoRotate(on: boolean): void {
+    this.showcaseAutoRotate = on;
+  }
+
+  triggerShowcaseDemo(): void {
+    if (!this.showcaseMode) return;
+    sfx.unlockAudio();
+    if (this.showcaseKind === 'clock') {
+      this.showcaseClockRig?.triggerChime();
+      sfx.clockChime();
+      return;
+    }
+    this.showcaseDemoCounter += 1;
+    const baseCode = 65 + (this.showcaseDemoCounter * 3) % 26;
+    this.showcaseMachineRig?.triggerKeystroke(baseCode);
+    sfx.key(this.showcaseKind);
+    window.setTimeout(() => {
+      if (this.showcaseMode && this.showcaseKind !== 'clock') {
+        this.showcaseMachineRig?.triggerKeystroke(baseCode + 5);
+        sfx.key(this.showcaseKind);
+      }
+    }, 170);
+    window.setTimeout(() => {
+      if (this.showcaseMode && this.showcaseKind !== 'clock') {
+        this.showcaseMachineRig?.triggerKeystroke(baseCode + 11);
+        sfx.key(this.showcaseKind);
+      }
+    }, 340);
+  }
+
+  exitShowcase(): void {
+    this.showcaseMode = false;
+    this.showcaseDragging = false;
+    this.returnToLobby();
+  }
+
+  private buildShowcaseScene(): void {
+    this.clearRoom();
+    const group = this.roomGroup!;
+    const accent = SHOWCASE_ACCENTS[this.showcaseKind] ?? 0xd9a441;
+    this.scene.fog = new THREE.Fog(0x0b0e14, 7, 22);
+
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(10, 48),
+      new THREE.MeshStandardMaterial({ map: getMarbleFloorTexture(0x1a1e28, 4), roughness: 0.7, metalness: 0.14 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.26;
+    group.add(floor);
+
+    const pedestal = buildShowcasePedestal(accent);
+    group.add(pedestal);
+
+    if (this.showcaseKind === 'clock') {
+      const rig = buildGrandfatherClock(accent);
+      rig.group.position.set(0, 0, 0);
+      rig.group.scale.setScalar(0.88);
+      group.add(rig.group);
+      this.showcaseClockRig = rig;
+    } else {
+      const rig = buildHeroMachine(this.showcaseKind, accent);
+      rig.group.position.set(0, 0.02, 0);
+      rig.group.scale.setScalar(1.02);
+      group.add(rig.group);
+      this.showcaseMachineRig = rig;
+    }
+
+    const hemiStudio = new THREE.HemisphereLight(0xf6e6c5, 0x1d2536, 1.15);
+    const keyLight = new THREE.PointLight(0xffe6b8, 5.2, 18, 1.2);
+    keyLight.position.set(2.5, 3.2, 2.8);
+    const rimLight = new THREE.PointLight(accent, 3.4, 16, 1.25);
+    rimLight.position.set(-2.8, 2.4, -2.4);
+    const fillLight = new THREE.PointLight(0xa8c8f5, 2.4, 15, 1.3);
+    fillLight.position.set(-1.6, 1.5, 3.2);
+    group.add(hemiStudio, keyLight, rimLight, fillLight);
+
+    this.addDustMotes(group, 8, 3.6, 0, 0);
+  }
+
+  // ---- 公開操作介面 ----
+
   setMoveAxis(x: number, z: number): void {
     this.moveAxis.x = Math.max(-1, Math.min(1, x));
     this.moveAxis.z = Math.max(-1, Math.min(1, z));
+    // 移動自動退出密碼輸入並收回 3D 機械鍵盤
+    if (this.focused === 'machine' && Math.hypot(this.moveAxis.x, this.moveAxis.z) > 0.15) {
+      this.unfocus();
+    }
   }
 
-  /** 觸控點擊聚焦／互動。 */
+  focusMachine(): void {
+    if (!this.level) return;
+    this.exitPointerLockSafe();
+    this.inspecting = 'none';
+    this.inspectReturning = false;
+    this.focused = 'machine';
+    this.focusAligning = true;
+    this.keyboard3d.setOpen(true);
+    sfx.click();
+    this.pushUI();
+  }
+
+  unfocus(): void {
+    const changed = this.focused !== 'none' || this.keyboard3d.isOpen();
+    this.focused = 'none';
+    this.focusAligning = false;
+    this.keyboard3d.setOpen(false);
+    if (changed) {
+      this.pushUI();
+    }
+  }
+
   focusTap(): void {
     this.raycastInteractable();
   }
 
-  /** 由虛擬鍵盤寫入答案（過濾為字母數字、轉大寫）。 */
+  toggleFlashlight(): void {
+    this.flashlightOn = !this.flashlightOn;
+    this.flashlight.intensity = this.flashlightOn ? 3.2 : 0;
+    sfx.flashlight(this.flashlightOn);
+    if (this.flashlightOn) this.cb.onFlashlightUsed?.();
+    this.pushUI();
+  }
+
+  toggleInspect(target?: 'wall' | 'tool'): void {
+    if (!this.level) return;
+    const desired = target ?? (this.hovered === 'tool' ? 'tool' : 'wall');
+    if (this.inspecting === desired || (target === undefined && this.inspecting !== 'none')) {
+      this.inspecting = 'none';
+      this.inspectReturning = true;
+      sfx.click();
+      this.pushUI();
+      return;
+    }
+    if (desired === 'tool' && !this.level.toolWall) return;
+    if (this.focused === 'machine') {
+      this.keyboard3d.setOpen(false);
+      this.focusAligning = false;
+    }
+    if (this.inspecting === 'none') {
+      this.savedCamPos.copy(this.camera.position);
+      this.savedYaw = this.yaw;
+      this.savedPitch = this.pitch;
+    }
+    this.inspectReturning = false;
+    this.inspecting = desired;
+    this.focused = desired;
+    this.cb.onInspectUsed?.();
+    sfx.click();
+    this.pushUI();
+  }
+
+  private syncRoomStateFromActive(): void {
+    const room = this.activeRoom;
+    if (!room) return;
+    room.input = this.input;
+    room.status = this.status;
+    room.attempts = this.attempts;
+    room.elapsed = this.levelElapsed;
+    room.doorOpen = this.doorOpen;
+    room.hintActive = this.hintActive;
+    room.hintSent = this.hintSent;
+  }
+
+  private switchActiveRoom(newIndex: number): void {
+    if (!this.chapter || newIndex < 0 || newIndex >= this.rooms.length) return;
+    if (newIndex === this.levelIndex && this.level === this.rooms[newIndex].level) return;
+
+    this.syncRoomStateFromActive();
+    this.levelIndex = newIndex;
+    const room = this.rooms[newIndex];
+    this.level = room.level;
+    this.input = room.input;
+    this.status = room.status;
+    this.attempts = room.attempts;
+    this.levelElapsed = room.elapsed;
+    this.lastTimerPush = Math.floor(room.elapsed);
+    this.doorOpen = room.doorOpen;
+    this.hintActive = room.hintActive;
+    this.hintSent = room.hintSent;
+    this.idleTimer = 0;
+
+    if (this.focused === 'machine') {
+      this.unfocus();
+    } else {
+      this.pushUI();
+    }
+  }
+
   setAnswerText(raw: string): void {
-    const next = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+    if (!this.level) return;
+    const maxLen = this.level.answer.length;
+    const next = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, maxLen);
+    if (next.length > this.input.length) {
+      const ch = next[next.length - 1];
+      this.activeRoom?.machineRig.triggerKeystroke(ch.charCodeAt(0));
+      this.keyboard3d.pressKey(ch);
+      sfx.key(this.level.machine);
+    } else if (next.length < this.input.length) {
+      this.keyboard3d.pressKey('DEL');
+      sfx.backspace();
+    }
     this.input = next;
+    if (this.status === 'wrong') this.status = 'idle';
     this.idleTimer = 0;
     this.hintActive = false;
-    sfx.key();
+    this.syncRoomStateFromActive();
+    this.pushUI();
+  }
+
+  typeChar(ch: string): void {
+    this.appendChar(ch);
+  }
+
+  appendChar(ch: string): void {
+    if (!this.level) return;
+    const clean = ch.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!clean) return;
+    this.keyboard3d.pressKey(clean[0]);
+    if (this.input.length >= this.level.answer.length) return;
+    this.input += clean[0];
+    if (this.status === 'wrong') this.status = 'idle';
+    this.idleTimer = 0;
+    this.hintActive = false;
+    this.activeRoom?.machineRig.triggerKeystroke(clean.charCodeAt(0));
+    sfx.key(this.level.machine);
+    this.syncRoomStateFromActive();
     this.pushUI();
   }
 
   submitAnswer(): void {
+    this.keyboard3d.pressKey('ENTER');
+    this.pressButtonVisual('submit');
     this.submit();
   }
 
   backspace(): void {
+    this.keyboard3d.pressKey('DEL');
+    this.pressButtonVisual('back');
+    if (this.input.length === 0) return;
     this.input = this.input.slice(0, -1);
+    if (this.status === 'wrong') this.status = 'idle';
+    sfx.backspace();
+    this.syncRoomStateFromActive();
     this.pushUI();
   }
 
-  private onPointerDown = (e: PointerEvent): void => {
+  clearInput(): void {
+    this.keyboard3d.pressKey('CLR');
+    this.pressButtonVisual('clear');
+    if (this.input.length === 0) return;
+    this.input = '';
+    if (this.status === 'wrong') this.status = 'idle';
+    sfx.backspace();
+    this.syncRoomStateFromActive();
+    this.pushUI();
+  }
+
+  private pressButtonVisual(action: string): void {
+    const entry = this.activeRoom?.buttonMeshes.get(action);
+    if (entry) entry.press = 1;
+  }
+
+  private handle3DKeyPress(label: string): void {
+    if (label === 'DEL') {
+      this.backspace();
+    } else if (label === 'CLR') {
+      this.clearInput();
+    } else if (label === 'ENTER') {
+      this.submitAnswer();
+    } else {
+      this.appendChar(label);
+    }
+  }
+
+  private raycastKeyboardAtClient(clientX: number, clientY: number): string | null {
+    if (!this.keyboard3d.isOpen()) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const relX = e.clientX - rect.left;
-    if (e.pointerType !== 'touch') return;
-    if (relX < rect.width * 0.45 && this.joyPointerId === null) {
-      this.joyPointerId = e.pointerId;
-      this.joyOrigin = { x: e.clientX, y: e.clientY };
-      this.moveAxis = { x: 0, z: 0 };
-    } else if (this.lookPointerId === null) {
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    return this.keyboard3d.hitTest(this.raycaster);
+  }
+
+  // ---- 觸控、滑鼠與鍵盤事件 ----
+
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.showcaseMode) return;
+    e.preventDefault();
+    this.showcaseDist = Math.max(1.65, Math.min(4.8, this.showcaseDist + e.deltaY * 0.0025));
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (this.showcaseMode) {
+      this.showcaseDragging = true;
+      this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (e.pointerType !== 'touch' || !this.chapter || this.overlayOpen) return;
+    if (this.lookPointerId === null) {
       this.lookPointerId = e.pointerId;
       this.lastLook = { x: e.clientX, y: e.clientY };
-    }
-    if (e.pointerId === this.lookPointerId) {
       this.tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
     }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') return;
-    if (e.pointerId === this.joyPointerId) {
-      const dx = e.clientX - this.joyOrigin.x;
-      const dy = e.clientY - this.joyOrigin.y;
-      const radius = 52;
-      const len = Math.hypot(dx, dy);
-      const scale = len > radius ? radius / len : 1;
-      this.moveAxis.x = (dx * scale) / radius;
-      this.moveAxis.z = (-dy * scale) / radius;
-    } else if (e.pointerId === this.lookPointerId) {
-      const dx = e.clientX - this.lastLook.x;
-      const dy = e.clientY - this.lastLook.y;
-      this.lastLook = { x: e.clientX, y: e.clientY };
-      this.yaw -= dx * 0.0042;
-      this.pitch -= dy * 0.0042;
-      this.pitch = Math.max(-0.9, Math.min(0.9, this.pitch));
+    if (this.showcaseMode && this.showcaseDragging) {
+      const dx = e.clientX - this.showcaseLastPtr.x;
+      const dy = e.clientY - this.showcaseLastPtr.y;
+      this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
+      this.showcaseYaw -= dx * 0.008;
+      this.showcasePitch = Math.max(0.08, Math.min(1.15, this.showcasePitch + dy * 0.006));
+      return;
+    }
+    if (e.pointerType !== 'touch' || e.pointerId !== this.lookPointerId || this.overlayOpen) return;
+    const dx = e.clientX - this.lastLook.x;
+    const dy = e.clientY - this.lastLook.y;
+    this.lastLook = { x: e.clientX, y: e.clientY };
+    if (this.inspecting === 'none') {
+      this.inspectReturning = false;
+      this.focusAligning = false;
+      this.yaw -= dx * 0.0042 * this.sensitivity;
+      this.pitch -= dy * 0.0042 * this.sensitivity;
+      this.pitch = Math.max(-0.95, Math.min(0.95, this.pitch));
     }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') return;
-    const moved = Math.hypot(e.clientX - this.tapStart.x, e.clientY - this.tapStart.y);
-    const quick = performance.now() - this.tapStart.t < 350;
-    if (e.pointerId === this.joyPointerId) {
-      this.joyPointerId = null;
-      this.moveAxis = { x: 0, z: 0 };
+    if (this.showcaseMode) {
+      this.showcaseDragging = false;
+      return;
     }
+    if (e.pointerType !== 'touch') return;
     if (e.pointerId === this.lookPointerId) {
       this.lookPointerId = null;
-    }
-    if (moved < 12 && quick) {
-      this.lastTouchTapAt = performance.now();
-      this.raycastInteractable();
+      const moved = Math.hypot(e.clientX - this.tapStart.x, e.clientY - this.tapStart.y);
+      const quick = performance.now() - this.tapStart.t < 320;
+      if (moved < 14 && quick && this.chapter && !this.overlayOpen) {
+        this.lastTouchTapAt = performance.now();
+        // 優先檢測 3D 彈出機械鍵盤的觸控點擊
+        const keyHit = this.raycastKeyboardAtClient(e.clientX, e.clientY);
+        if (keyHit) {
+          this.handle3DKeyPress(keyHit);
+          return;
+        }
+        this.raycastInteractable(e.clientX, e.clientY);
+      }
     }
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    // 焦點在 DOM 輸入框時，改由輸入框 onChange 處理，避免重複入字。
-    if (document.activeElement instanceof HTMLInputElement) return;
-    this.keys.add(e.code);
+    if (!this.chapter || this.overlayOpen) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+    }
+
+    if (e.key === 'Escape') {
+      if (this.inspecting !== 'none') {
+        this.toggleInspect();
+        return;
+      }
+      if (this.focused !== 'none' || this.keyboard3d.isOpen()) {
+        this.unfocus();
+        return;
+      }
+    }
+
     if (this.focused === 'door' && this.doorOpen && e.key === 'Enter') {
       this.advance();
       return;
     }
+
+    // 密碼輸入模式：方向鍵或長按 WASD 自動退出並移動；單擊字母鍵直接打字並下壓 3D 鍵帽
     if (this.focused === 'machine') {
+      const isArrow =
+        e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight';
+      const isHeldWasd =
+        e.repeat && (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD');
+      if (isArrow || isHeldWasd) {
+        this.unfocus();
+        this.keys.add(e.code);
+        return;
+      }
       if (e.key === 'Enter') {
-        this.submit();
+        e.preventDefault();
+        this.submitAnswer();
         return;
       }
       if (e.key === 'Backspace') {
-        this.input = this.input.slice(0, -1);
-        this.pushUI();
+        e.preventDefault();
+        this.backspace();
         return;
       }
-      if (/^[a-zA-Z0-9]$/.test(e.key) && this.input.length < 24) {
-        this.input += e.key.toUpperCase();
-        this.idleTimer = 0;
-        this.hintActive = false;
-        sfx.key();
-        this.pushUI();
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        this.clearInput();
+        return;
       }
+      if (/^[a-zA-Z0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        this.appendChar(e.key);
+        return;
+      }
+      return;
     }
+
+    // 非打字狀態快捷鍵
+    if (e.code === 'KeyF' && !e.repeat) {
+      this.toggleInspect();
+      return;
+    }
+    if (e.code === 'KeyL' && !e.repeat) {
+      this.toggleFlashlight();
+      return;
+    }
+    if (e.code === 'KeyE' && !e.repeat && this.canFocusInput) {
+      this.focusMachine();
+      return;
+    }
+    this.keys.add(e.code);
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
@@ -310,141 +1122,254 @@ export class MuseumGame {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
-    if (document.pointerLockElement) {
-      this.yaw -= e.movementX * 0.0022;
-      this.pitch -= e.movementY * 0.0022;
-      this.pitch = Math.max(-0.9, Math.min(0.9, this.pitch));
+    if (this.overlayOpen || !this.chapter || this.inspecting !== 'none') return;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.inspectReturning = false;
+      this.focusAligning = false;
+      this.yaw -= e.movementX * 0.0022 * this.sensitivity;
+      this.pitch -= e.movementY * 0.0022 * this.sensitivity;
+      this.pitch = Math.max(-0.95, Math.min(0.95, this.pitch));
     }
   };
 
-  private onClick = (e: Event): void => {
-    // 點擊來自 HUD 按鈕等 DOM 元素時不做射線聚焦，避免蓋掉大廳狀態。
-    if (e.target !== this.renderer.domElement) return;
-    // 觸控的點選已由 pointerup 處理，避免合成 click 重複觸發。
-    if (e instanceof MouseEvent && performance.now() - this.lastTouchTapAt < 600) return;
+  private onClick = (e: MouseEvent): void => {
+    if (e.target !== this.renderer.domElement || !this.chapter || this.overlayOpen || this.showcaseMode) return;
+    if (performance.now() - this.lastTouchTapAt < 600) return;
+    sfx.startAmbient();
+
+    // 若 3D 機械鍵盤已開啟，優先以滑鼠座標 Raycast 檢測 3D 實體按鍵
+    if (this.keyboard3d.isOpen()) {
+      const keyHit = this.raycastKeyboardAtClient(e.clientX, e.clientY);
+      if (keyHit) {
+        this.handle3DKeyPress(keyHit);
+        return;
+      }
+      // 點擊鍵盤以外區域：檢查是否點中密碼台實體按鍵或退出輸入模式
+      this.raycastInteractable(e.clientX, e.clientY);
+      return;
+    }
+
     try {
-      if (document.pointerLockElement !== this.renderer.domElement) {
+      if (document.pointerLockElement !== this.renderer.domElement && this.inspecting === 'none') {
         const result = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
         result?.catch?.(() => undefined);
       }
     } catch {
-      // 無指標鎖環境（headless 或不支援）直接忽略。
+      // headless 環境忽略
     }
     this.raycastInteractable();
   };
 
-  private raycastInteractable(): void {
+  private getCenterHit(): THREE.Object3D | null {
+    if (this.interactables.length === 0) return null;
     this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hits = this.raycaster.intersectObjects(this.interactables, false);
-    const prev = this.focused;
-    this.focused = 'none';
-    if (hits.length > 0) {
-      const obj = hits[0].object;
-      const action = obj.userData.action as 'submit' | 'back' | undefined;
+    if (hits.length === 0) return null;
+    // 只互動距離 5.8m 內的物件，避免跨展間誤觸
+    if (hits[0].distance > 5.8) return null;
+    return hits[0].object;
+  }
+
+  private getHitAtClient(clientX?: number, clientY?: number): THREE.Object3D | null {
+    if (this.interactables.length === 0) return null;
+    if (clientX !== undefined && clientY !== undefined && document.pointerLockElement !== this.renderer.domElement) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+        const hits = this.raycaster.intersectObjects(this.interactables, false);
+        if (hits.length > 0 && hits[0].distance <= 5.8) return hits[0].object;
+        return null;
+      }
+    }
+    return this.getCenterHit();
+  }
+
+  private raycastInteractable(clientX?: number, clientY?: number): void {
+    if (this.inspecting !== 'none') {
+      this.toggleInspect();
+      return;
+    }
+    const obj = this.getHitAtClient(clientX, clientY);
+    if (obj) {
+      const hitRoom = obj.userData.roomIndex as number | undefined;
+      if (hitRoom !== undefined && hitRoom !== this.levelIndex) {
+        this.switchActiveRoom(hitRoom);
+      }
+      const action = obj.userData.action as 'submit' | 'back' | 'clear' | undefined;
       if (action === 'submit') {
-        this.submit();
+        this.submitAnswer();
         return;
       }
       if (action === 'back') {
         this.backspace();
         return;
       }
-      this.focused = (obj.userData.kind as typeof this.focused) ?? 'none';
-    }
-    if (this.focused !== prev) sfx.click();
-    this.pushUI();
-  }
-
-  returnToLobby(): void {
-    this.chapter = null;
-    this.level = null;
-    this.focused = 'none';
-    this.input = '';
-    this.status = 'idle';
-    this.doorOpen = false;
-    this.keys.clear();
-    this.moveAxis = { x: 0, z: 0 };
-    this.joyPointerId = null;
-    this.lookPointerId = null;
-    this.clearRoom();
-  }
-
-  startChapter(chapter: ChapterDef): void {
-    this.chapter = chapter;
-    this.levelIndex = 0;
-    this.clearRoom();
-    this.buildChapterShell();
-    this.loadLevel(0);
-  }
-
-  private buildChapterShell(): void {
-    if (!this.chapter) return;
-    const p = this.chapter.palette;
-    const group = this.roomGroup!;
-    this.scene.fog = new THREE.Fog(p.fog, 9, 30);
-
-    // 隔間（小房間）地板與天花板
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, BOOTH_D), stdMaterial(p.floor, 0.9));
-    floor.rotation.x = -Math.PI / 2;
-    group.add(floor);
-
-    const boothCeil = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, BOOTH_D), stdMaterial(dim(p.wall, 0.8), 0.95));
-    boothCeil.rotation.x = Math.PI / 2;
-    boothCeil.position.set(0, WALL_H, 0);
-    group.add(boothCeil);
-
-    // 玻璃後方的大展廳：地板下沉、天花板與小房間同高
-    const hallFloorMat = new THREE.MeshStandardMaterial({ color: dim(p.floor, 0.78), roughness: 0.95, emissive: dim(p.floor, 0.5), emissiveIntensity: 0.12 });
-    const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, HALL_DEPTH), hallFloorMat);
-    hallFloor.rotation.x = -Math.PI / 2;
-    hallFloor.position.set(0, HALL_FLOOR, HALL_CENTER_Z);
-    group.add(hallFloor);
-
-    const hallCeil = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, HALL_DEPTH), stdMaterial(dim(p.wall, 0.75), 0.95));
-    hallCeil.rotation.x = Math.PI / 2;
-    hallCeil.position.set(0, WALL_H, HALL_CENTER_Z);
-    group.add(hallCeil);
-
-    const hallWallMat = new THREE.MeshStandardMaterial({ color: dim(p.wall, 0.82), roughness: 0.95, emissive: dim(p.wall, 0.5), emissiveIntensity: 0.12 });
-    const hallWallH = WALL_H - HALL_FLOOR;
-    const hallLeft = new THREE.Mesh(new THREE.PlaneGeometry(HALL_DEPTH, hallWallH), hallWallMat);
-    hallLeft.rotation.y = Math.PI / 2;
-    hallLeft.position.set(-HALL_W / 2, (WALL_H + HALL_FLOOR) / 2, HALL_CENTER_Z);
-    const hallRight = hallLeft.clone();
-    hallRight.rotation.y = -Math.PI / 2;
-    hallRight.position.x = HALL_W / 2;
-    const hallBack = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, hallWallH), hallWallMat);
-    hallBack.position.set(0, (WALL_H + HALL_FLOOR) / 2, HALL_BACK);
-    group.add(hallLeft, hallRight, hallBack);
-
-    // 高低地板交界的門檻階沿
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, -HALL_FLOOR, 0.18), stdMaterial(p.wall, 0.9));
-    curb.position.set(0, HALL_FLOOR / 2, BOOTH_D / 2);
-    group.add(curb);
-
-    // 大廳左右立柱，拉開縱深
-    const colMat = stdMaterial(dim(p.wall, 0.9), 0.85);
-    for (const sx of [-1, 1]) {
-      for (const z of [6.5, 11.5]) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.5, hallWallH, 0.5), colMat);
-        col.position.set(sx * (HALL_W / 2 - 0.6), (WALL_H + HALL_FLOOR) / 2, z);
-        group.add(col);
+      if (action === 'clear') {
+        this.clearInput();
+        return;
+      }
+      const kind = (obj.userData.kind as InteractKind) ?? 'none';
+      if (kind === 'machine') {
+        this.focusMachine();
+        return;
+      }
+      if (kind === 'wall' || kind === 'tool') {
+        this.toggleInspect(kind);
+        return;
+      }
+      if (kind === 'door') {
+        const room = this.activeRoom;
+        if (room?.doorOpen) {
+          if (this.levelIndex + 1 >= this.rooms.length) {
+            this.advance();
+          } else {
+            this.unfocus();
+          }
+          return;
+        }
+        this.focused = 'door';
+        sfx.click();
+        this.pushUI();
+        return;
       }
     }
 
-    // 大廳主暖光＋靠近玻璃的補光（比隔間暗）
-    const hallLight = new THREE.PointLight(p.light, 2.2, 18, 1.6);
-    hallLight.position.set(0, 2.6, HALL_CENTER_Z);
-    const hallFill = new THREE.PointLight(p.light, 1.2, 12, 1.6);
-    hallFill.position.set(0, 1.8, 5.5);
-    group.add(hallLight, hallFill);
+    if (this.focused === 'machine') {
+      this.unfocus();
+    } else if (this.focused !== 'none') {
+      this.focused = 'none';
+      this.pushUI();
+    }
+  }
+
+  // ---- 場景與連通展間生命週期 ----
+
+  returnToLobby(): void {
+    this.exitPointerLockSafe();
+    this.keyboard3d.setOpen(false);
+    this.showcaseMode = false;
+    this.chapter = null;
+    this.rooms = [];
+    this.level = null;
+    this.focused = 'none';
+    this.hovered = 'none';
+    this.canFocusInput = false;
+    this.inspecting = 'none';
+    this.inspectReturning = false;
+    this.focusAligning = false;
+    this.input = '';
+    this.status = 'idle';
+    this.doorOpen = false;
+    this.chapterCompleteTriggered = false;
+    this.keys.clear();
+    this.moveAxis = { x: 0, z: 0 };
+    this.lookPointerId = null;
+    this.buildLobbyDiorama();
+  }
+
+  startChapter(chapter: ChapterDef, startLevelIndex = 0): void {
+    this.showcaseMode = false;
+    this.chapter = chapter;
+    this.chapterCompleteTriggered = false;
+    const clamped = Math.max(0, Math.min(chapter.levels.length - 1, startLevelIndex));
+
+    this.clearRoom();
+    this.buildCorridorChapter(clamped);
+    this.placePlayerInRoom(clamped);
+    this.pushUI();
+  }
+
+  loadLevel(index: number): void {
+    if (!this.chapter) return;
+    const clamped = Math.max(0, Math.min(this.chapter.levels.length - 1, index));
+    if (this.rooms.length !== this.chapter.levels.length) {
+      this.clearRoom();
+      this.buildCorridorChapter(clamped);
+    } else {
+      // 從星圖跳至第 clamped 展間時，確保前序展間皆保持綠燈開啟狀態以利自由往返
+      for (let i = 0; i < clamped; i += 1) {
+        this.rooms[i].doorOpen = true;
+        this.rooms[i].openProgress = 1;
+        this.rooms[i].status = 'ok';
+        if (!this.rooms[i].input) this.rooms[i].input = this.rooms[i].level.answer;
+      }
+    }
+    this.placePlayerInRoom(clamped);
+    this.pushUI();
+  }
+
+  nextLevel(): void {
+    this.advance();
+  }
+
+  private placePlayerInRoom(index: number): void {
+    if (!this.chapter || !this.rooms[index]) return;
+    this.syncRoomStateFromActive();
+    this.levelIndex = index;
+    const room = this.rooms[index];
+    this.level = room.level;
+    this.input = room.input;
+    this.status = room.status;
+    this.attempts = room.attempts;
+    this.levelElapsed = room.elapsed;
+    this.lastTimerPush = Math.floor(room.elapsed);
+    this.doorOpen = room.doorOpen;
+    this.hintActive = room.hintActive;
+    this.hintSent = room.hintSent;
+    this.idleTimer = 0;
+    this.focused = 'none';
+    this.hovered = 'none';
+    this.inspecting = 'none';
+    this.inspectReturning = false;
+    this.focusAligning = false;
+    this.shakeTimer = 0;
+    this.keyboard3d.setOpen(false);
+
+    // 重置攝影機正對該展間題目牆與密碼機（同時清除 Z 軸翻滾角）
+    this.camera.position.set(room.centerX, this.baseEyeY, 1.55);
+    this.camera.up.set(0, 1, 0);
+    this.yaw = 0;
+    this.pitch = -0.06;
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+  }
+
+  private buildLobbyDiorama(): void {
+    this.clearRoom();
+    const group = this.roomGroup!;
+    this.scene.fog = new THREE.Fog(0x0b0e14, 7, 26);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ map: getMarbleFloorTexture(0x1f2430, 6), roughness: 0.72, metalness: 0.12 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = HALL_FLOOR;
+    group.add(floor);
+
+    this.towerRig = buildAstrolabeTower(HALL_FLOOR, 0x2a3140, 0xd9a441);
+    this.towerRig.group.position.set(0, 0, 0);
+    group.add(this.towerRig.group);
+
+    const exhibits = buildHallExhibits(HALL_FLOOR, 0x262d3b, 0xd9a441, 0);
+    exhibits.position.set(0, 0, -7.2);
+    group.add(exhibits);
+
+    const keyLight = new THREE.PointLight(0xffd28a, 3.2, 18, 1.4);
+    keyLight.position.set(2.5, 3.2, 2.5);
+    const rimLight = new THREE.PointLight(0x7ca6e8, 2.2, 18, 1.4);
+    rimLight.position.set(-3.5, 2.8, -3.5);
+    group.add(keyLight, rimLight);
+
+    this.addDustMotes(group, 14, 4.5, 0, 0);
   }
 
   private clearRoom(): void {
     if (this.roomGroup) {
       this.scene.remove(this.roomGroup);
       this.roomGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
           obj.geometry.dispose();
           const mat = obj.material as THREE.Material | THREE.Material[];
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
@@ -452,314 +1377,665 @@ export class MuseumGame {
         }
       });
     }
+    for (const tex of this.roomTextures) tex.dispose();
+    this.roomTextures = [];
     this.interactables = [];
-    this.tileSlots = [];
-    this.answerTiles = [];
+    this.rooms = [];
+    this.towerRig = null;
+    this.showcaseMachineRig = null;
+    this.showcaseClockRig = null;
+    this.dustPoints = null;
+    this.activeDeskLight = null;
+    this.activeChandelierLight = null;
+    this.hallFollowLight = null;
     this.roomGroup = new THREE.Group();
     this.scene.add(this.roomGroup);
   }
 
-  private loadLevel(index: number): void {
-    if (!this.chapter) return;
-    this.levelIndex = index;
-    this.level = this.chapter.levels[index];
-    this.input = '';
-    this.status = 'idle';
-    this.wrongCount = 0;
-    this.doorOpen = false;
-    this.idleTimer = 0;
-    this.hintActive = false;
-    this.hintSent = false;
-    this.clearRoom();
-    this.buildChapterShell();
-    this.buildBooth();
-    this.pushUI();
+  private addDustMotes(group: THREE.Group, spreadX: number, height: number, centerX: number, centerZ: number): void {
+    const count = 160;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = centerX + (Math.random() - 0.5) * spreadX;
+      positions[i * 3 + 1] = 0.25 + Math.random() * height;
+      positions[i * 3 + 2] = centerZ + (Math.random() - 0.5) * 6.5;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const dc = document.createElement('canvas');
+    dc.width = 64;
+    dc.height = 64;
+    const dctx = dc.getContext('2d')!;
+    const dg = dctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    dg.addColorStop(0, 'rgba(255,235,185,1)');
+    dg.addColorStop(0.45, 'rgba(255,220,145,0.45)');
+    dg.addColorStop(1, 'rgba(255,220,145,0)');
+    dctx.fillStyle = dg;
+    dctx.fillRect(0, 0, 64, 64);
+    const dustTex = new THREE.CanvasTexture(dc);
+    this.roomTextures.push(dustTex);
+    const mat = new THREE.PointsMaterial({
+      color: 0xffe4a8,
+      map: dustTex,
+      size: 0.055,
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    group.add(pts);
+    this.dustPoints = pts;
   }
 
-  private buildBooth(): void {
-    if (!this.chapter || !this.level) return;
+  /** 建構整章 7 間實體連通展間＋橫跨全章的中央下沉大展廳。 */
+  private buildCorridorChapter(startUnlockedUpTo: number): void {
+    if (!this.chapter) return;
     const p = this.chapter.palette;
     const group = this.roomGroup!;
+    const count = this.chapter.levels.length;
+    const corridorSpan = (count - 1) * ROOM_SPACING;
+    const grandCenterX = corridorSpan / 2;
+    const grandHallW = corridorSpan + BOOTH_W + 14;
 
-    // 題目牆（正前方）：立體鑲框展示板
-    const wallTex = makeTextTexture(this.level.wall, `#${p.accent.toString(16).padStart(6, '0')}`);
-    const board = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.4, 2.3),
-      new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.85 }),
+    this.scene.fog = new THREE.Fog(p.fog, 14, 48);
+
+    // ---- 1. 橫跨全部展間的中央下沉大展廳 ----
+    const hallFloorMat = new THREE.MeshStandardMaterial({
+      map: getMarbleFloorTexture(dim(p.floor, 0.85).getHex(), Math.max(8, count * 2)),
+      roughness: 0.78,
+      metalness: 0.1,
+    });
+    const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(grandHallW, HALL_DEPTH), hallFloorMat);
+    hallFloor.rotation.x = -Math.PI / 2;
+    hallFloor.position.set(grandCenterX, HALL_FLOOR, HALL_CENTER_Z);
+    group.add(hallFloor);
+
+    const hallCeil = new THREE.Mesh(
+      new THREE.PlaneGeometry(grandHallW, HALL_DEPTH),
+      stdMaterial(dim(p.wall, 0.68), 0.95),
     );
-    board.position.set(0, 1.7, -BOOTH_D / 2 + 0.05);
-    group.add(board);
+    hallCeil.rotation.x = Math.PI / 2;
+    hallCeil.position.set(grandCenterX, WALL_H, HALL_CENTER_Z);
+    group.add(hallCeil);
 
-    const boardBack = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 2.5, 0.1),
-      stdMaterial(dim(p.wall, 0.7), 0.9),
+    const hallWallMat = new THREE.MeshStandardMaterial({
+      map: getWallPanelTexture(dim(p.wall, 0.82).getHex()),
+      roughness: 0.9,
+    });
+    const hallWallH = WALL_H - HALL_FLOOR;
+    const hallLeft = new THREE.Mesh(new THREE.PlaneGeometry(HALL_DEPTH, hallWallH), hallWallMat);
+    hallLeft.rotation.y = Math.PI / 2;
+    hallLeft.position.set(grandCenterX - grandHallW / 2, (WALL_H + HALL_FLOOR) / 2, HALL_CENTER_Z);
+    const hallRight = hallLeft.clone();
+    hallRight.rotation.y = -Math.PI / 2;
+    hallRight.position.x = grandCenterX + grandHallW / 2;
+    const hallBack = new THREE.Mesh(new THREE.PlaneGeometry(grandHallW, hallWallH), hallWallMat);
+    hallBack.position.set(grandCenterX, (WALL_H + HALL_FLOOR) / 2, HALL_BACK);
+    group.add(hallLeft, hallRight, hallBack);
+
+    // 觀景窗下緣連貫石質矮牆
+    const curb = new THREE.Mesh(
+      new THREE.BoxGeometry(corridorSpan + BOOTH_W, -HALL_FLOOR + 0.08, 0.24),
+      stdMaterial(dim(p.wall, 0.78), 0.7),
     );
-    boardBack.position.set(0, 1.7, -BOOTH_D / 2 - 0.05);
-    group.add(boardBack);
-    const boardFrameMat = stdMaterial(p.accent, 0.5, 0.4);
-    const bFrameTop = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.1, 0.12), boardFrameMat);
-    bFrameTop.position.set(0, 2.92, -BOOTH_D / 2 + 0.08);
-    const bFrameBottom = bFrameTop.clone();
-    bFrameBottom.position.y = 0.48;
-    const bFrameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.5, 0.12), boardFrameMat);
-    bFrameLeft.position.set(-2.25, 1.7, -BOOTH_D / 2 + 0.08);
-    const bFrameRight = bFrameLeft.clone();
-    bFrameRight.position.x = 2.25;
-    group.add(bFrameTop, bFrameBottom, bFrameLeft, bFrameRight);
+    curb.position.set(grandCenterX, HALL_FLOOR / 2, BOOTH_D / 2);
+    group.add(curb);
 
-    // 密碼機（依機器類型切換造型）
-    const machineMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.4 });
-    const machine = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.5), machineMat);
-    machine.position.set(0, 0.7, -BOOTH_D / 2 + 0.55);
-    machine.userData.kind = 'machine';
-    group.add(machine);
-    this.machineMesh = machine;
-
-    if (this.level.machine === 'dial') {
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.55, 0.06, 10, 24),
-        new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.4, metalness: 0.6 }),
-      );
-      ring.position.set(0, 0.75, -BOOTH_D / 2 + 0.82);
-      group.add(ring);
-    } else if (this.level.machine === 'bricks') {
-      for (let i = 0; i < 8; i += 1) {
-        const brick = new THREE.Mesh(
-          new THREE.BoxGeometry(0.2, 0.22, 0.18),
-          new THREE.MeshStandardMaterial({ color: p.accent, roughness: 0.7 }),
-        );
-        brick.position.set(-0.77 + i * 0.22, 0.78, -BOOTH_D / 2 + 0.82);
-        group.add(brick);
+    // 沿下沉大展廳排列羅馬古典柱
+    const colMat = stdMaterial(dim(p.wall, 0.95), 0.78);
+    const capMat = stdMaterial(p.accent, 0.45, 0.55);
+    for (let i = 0; i <= count; i += 1) {
+      const colX = -BOOTH_W / 2 + i * ROOM_SPACING - 1.1;
+      for (const z of [6.8, 12.2]) {
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, hallWallH - 0.36, 14), colMat);
+        shaft.position.set(colX, (WALL_H + HALL_FLOOR) / 2, z);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.22, 0.72), colMat);
+        base.position.set(colX, HALL_FLOOR + 0.11, z);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.18, 0.72), capMat);
+        cap.position.set(colX, WALL_H - 0.09, z);
+        group.add(shaft, base, cap);
       }
-    } else {
-      const roller = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.08, 1.8, 12),
-        new THREE.MeshStandardMaterial({ color: 0x555a62, roughness: 0.5, metalness: 0.5 }),
-      );
-      roller.rotation.z = Math.PI / 2;
-      roller.position.set(0, 1.15, -BOOTH_D / 2 + 0.55);
-      group.add(roller);
     }
 
-    // 放大的隱形命中盒，方便準星對準機器
-    const proxy = new THREE.Mesh(
-      new THREE.BoxGeometry(2.8, 1.8, 1.2),
+    // 中央星盤塔＋沿大展廳分布的典藏展品群，讓每一間展間後窗皆有壯闊景深
+    this.towerRig = buildAstrolabeTower(HALL_FLOOR, p.wall, p.accent);
+    this.towerRig.group.position.set(grandCenterX, 0, HALL_CENTER_Z);
+    group.add(this.towerRig.group);
+
+    const exhibitAnchors = count >= 5 ? [0, grandCenterX, corridorSpan] : [grandCenterX];
+    for (const ax of exhibitAnchors) {
+      const ex = buildHallExhibits(HALL_FLOOR, p.wall, p.accent, this.chapter.index);
+      ex.position.x = ax;
+      group.add(ex);
+    }
+
+    // 動態跟隨當前展間的 3 盞主光（維持總 PointLight 數量在 WebGL 安全範圍內）
+    this.activeChandelierLight = new THREE.PointLight(p.light, 3.1, 16, 1.3);
+    this.activeChandelierLight.position.set(startUnlockedUpTo * ROOM_SPACING, WALL_H - 0.72, 0);
+    this.activeDeskLight = new THREE.PointLight(0xffe6b8, 2.0, 6.5, 1.4);
+    this.activeDeskLight.position.set(startUnlockedUpTo * ROOM_SPACING, 1.85, -BOOTH_D / 2 + 1.2);
+    this.hallFollowLight = new THREE.PointLight(p.light, 2.8, 24, 1.35);
+    this.hallFollowLight.position.set(startUnlockedUpTo * ROOM_SPACING, 2.75, HALL_CENTER_Z - 1.2);
+    group.add(this.activeChandelierLight, this.activeDeskLight, this.hallFollowLight);
+
+    // ---- 2. 逐一建構全部 7 個連通展間與過道連廊 ----
+    for (let i = 0; i < count; i += 1) {
+      const preUnlocked = i < startUnlockedUpTo;
+      const room = this.buildSingleRoom(i, preUnlocked);
+      this.rooms.push(room);
+      if (i + 1 < count) {
+        this.buildConnectingVestibule(i);
+      } else {
+        this.buildFinalExitAlcove(i);
+      }
+    }
+
+    this.addDustMotes(group, corridorSpan + BOOTH_W, WALL_H - 0.4, grandCenterX, 0);
+  }
+
+  private buildSideWallWithDoorway(
+    x: number,
+    facingRight: boolean,
+    sideMat: THREE.MeshStandardMaterial,
+    group: THREE.Group,
+  ): void {
+    const rotY = facingRight ? Math.PI / 2 : -Math.PI / 2;
+    const doorMinZ = DOOR_Z - DOOR_W / 2; // 0.10
+    const doorMaxZ = DOOR_Z + DOOR_W / 2; // 1.60
+
+    // 前段牆（z: -BOOTH_D/2 .. doorMinZ）
+    const frontLen = doorMinZ - -BOOTH_D / 2;
+    const frontSeg = new THREE.Mesh(new THREE.PlaneGeometry(frontLen, WALL_H), sideMat);
+    frontSeg.rotation.y = rotY;
+    frontSeg.position.set(x, WALL_H / 2, -BOOTH_D / 2 + frontLen / 2);
+
+    // 後段牆（z: doorMaxZ .. +BOOTH_D/2）
+    const rearLen = BOOTH_D / 2 - doorMaxZ;
+    const rearSeg = new THREE.Mesh(new THREE.PlaneGeometry(rearLen, WALL_H), sideMat);
+    rearSeg.rotation.y = rotY;
+    rearSeg.position.set(x, WALL_H / 2, doorMaxZ + rearLen / 2);
+
+    // 門洞上方過樑牆（y: DOOR_H .. WALL_H）
+    const lintelH = WALL_H - DOOR_H;
+    const topSeg = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, lintelH), sideMat);
+    topSeg.rotation.y = rotY;
+    topSeg.position.set(x, DOOR_H + lintelH / 2, DOOR_Z);
+
+    group.add(frontSeg, rearSeg, topSeg);
+  }
+
+  private buildConnectingVestibule(fromIndex: number): void {
+    if (!this.chapter) return;
+    const p = this.chapter.palette;
+    const group = this.roomGroup!;
+    const startX = fromIndex * ROOM_SPACING + BOOTH_W / 2;
+    const len = ROOM_SPACING - BOOTH_W; // 2.2m
+    const midX = startX + len / 2;
+
+    const useParquet = this.chapter.index === 1 || this.chapter.index === 4;
+    const floorTex = useParquet ? getParquetTexture(p.floor) : getMarbleFloorTexture(p.floor, 2);
+    const vFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(len, DOOR_W + 0.12),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.72, metalness: 0.08 }),
+    );
+    vFloor.rotation.x = -Math.PI / 2;
+    vFloor.position.set(midX, 0.002, DOOR_Z);
+
+    const vCeil = new THREE.Mesh(
+      new THREE.PlaneGeometry(len, DOOR_W + 0.12),
+      stdMaterial(dim(p.wall, 0.65), 0.9),
+    );
+    vCeil.rotation.x = Math.PI / 2;
+    vCeil.position.set(midX, DOOR_H + 0.04, DOOR_Z);
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: getWallPanelTexture(dim(p.wall, 0.9).getHex()),
+      roughness: 0.88,
+    });
+    const frontSide = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_H + 0.06), wallMat);
+    frontSide.position.set(midX, (DOOR_H + 0.06) / 2, DOOR_Z - DOOR_W / 2);
+    const rearSide = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_H + 0.06), wallMat);
+    rearSide.rotation.y = Math.PI;
+    rearSide.position.set(midX, (DOOR_H + 0.06) / 2, DOOR_Z + DOOR_W / 2);
+
+    // 下一展間入口側黃銅拱框
+    const brass = stdMaterial(p.accent, 0.34, 0.78);
+    const destX = startX + len;
+    const dJambL = new THREE.Mesh(new THREE.BoxGeometry(0.14, DOOR_H + 0.1, 0.12), brass);
+    dJambL.position.set(destX, (DOOR_H + 0.1) / 2, DOOR_Z - DOOR_W / 2 - 0.06);
+    const dJambR = dJambL.clone();
+    dJambR.position.z = DOOR_Z + DOOR_W / 2 + 0.06;
+    const dTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, DOOR_W + 0.24), brass);
+    dTop.position.set(destX, DOOR_H + 0.07, DOOR_Z);
+
+    // 過道頂部柔光燈條（自發光，無須額外 PointLight）
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(len - 0.4, 0.03, 0.18),
+      new THREE.MeshStandardMaterial({
+        color: 0xffefc7,
+        emissive: p.accent,
+        emissiveIntensity: 0.9,
+        roughness: 0.3,
+      }),
+    );
+    strip.position.set(midX, DOOR_H + 0.01, DOOR_Z);
+
+    group.add(vFloor, vCeil, frontSide, rearSide, dJambL, dJambR, dTop, strip);
+  }
+
+  private buildFinalExitAlcove(lastIndex: number): void {
+    if (!this.chapter) return;
+    const p = this.chapter.palette;
+    const group = this.roomGroup!;
+    const startX = lastIndex * ROOM_SPACING + BOOTH_W / 2;
+    const len = 2.0;
+    const midX = startX + len / 2;
+
+    const alcoveMat = stdMaterial(dim(p.wall, 0.6), 0.85, 0.18);
+    const backGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(DOOR_W, DOOR_H),
+      new THREE.MeshStandardMaterial({
+        color: p.accent,
+        emissive: p.accent,
+        emissiveIntensity: 0.55,
+        roughness: 0.4,
+      }),
+    );
+    backGlow.rotation.y = -Math.PI / 2;
+    backGlow.position.set(startX + len, DOOR_H / 2, DOOR_Z);
+
+    const aFloor = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_W), alcoveMat);
+    aFloor.rotation.x = -Math.PI / 2;
+    aFloor.position.set(midX, 0.002, DOOR_Z);
+    const aCeil = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_W), alcoveMat);
+    aCeil.rotation.x = Math.PI / 2;
+    aCeil.position.set(midX, DOOR_H + 0.04, DOOR_Z);
+    const aFront = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_H + 0.04), alcoveMat);
+    aFront.position.set(midX, (DOOR_H + 0.04) / 2, DOOR_Z - DOOR_W / 2);
+    const aRear = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_H + 0.04), alcoveMat);
+    aRear.rotation.y = Math.PI;
+    aRear.position.set(midX, (DOOR_H + 0.04) / 2, DOOR_Z + DOOR_W / 2);
+
+    group.add(backGlow, aFloor, aCeil, aFront, aRear);
+  }
+
+  private buildSingleRoom(roomIdx: number, preUnlocked: boolean): RoomInstance {
+    const chapter = this.chapter!;
+    const level = chapter.levels[roomIdx];
+    const p = chapter.palette;
+    const group = this.roomGroup!;
+    const cx = roomIdx * ROOM_SPACING;
+    const accentHex = `#${p.accent.toString(16).padStart(6, '0')}`;
+    const isLast = roomIdx + 1 >= chapter.levels.length;
+
+    // 地板與格柵天花板
+    const useParquet = chapter.index === 1 || chapter.index === 4;
+    const floorTex = useParquet ? getParquetTexture(p.floor) : getMarbleFloorTexture(p.floor, 3);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOOTH_W, BOOTH_D),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.72, metalness: 0.08 }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(cx, 0, 0);
+    group.add(floor);
+
+    const boothCeil = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOOTH_W, BOOTH_D),
+      stdMaterial(dim(p.wall, 0.72), 0.92),
+    );
+    boothCeil.rotation.x = Math.PI / 2;
+    boothCeil.position.set(cx, WALL_H, 0);
+    group.add(boothCeil);
+
+    const beamMat = stdMaterial(dim(p.wall, 0.55), 0.85, 0.12);
+    for (const offset of [-1.8, 0, 1.8]) {
+      const bx = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, 0.12, 0.14), beamMat);
+      bx.position.set(cx, WALL_H - 0.06, offset);
+      const bz = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, BOOTH_D), beamMat);
+      bz.position.set(cx + offset, WALL_H - 0.06, 0);
+      group.add(bx, bz);
+    }
+
+    // ---- 1. 題目展示牆 ----
+    const wallTex = makePuzzleWallTexture(level, accentHex);
+    this.roomTextures.push(wallTex);
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.5, 2.04),
+      new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.68 }),
+    );
+    board.position.set(cx, 2.12, -BOOTH_D / 2 + 0.06);
+    board.userData.kind = 'wall';
+    board.userData.roomIndex = roomIdx;
+    group.add(board);
+    this.interactables.push(board);
+
+    const frameMat = stdMaterial(p.accent, 0.34, 0.76);
+    const fTop = new THREE.Mesh(new THREE.BoxGeometry(4.68, 0.09, 0.14), frameMat);
+    fTop.position.set(cx, 3.16, -BOOTH_D / 2 + 0.08);
+    const fBot = fTop.clone();
+    fBot.position.y = 1.08;
+    const fLeft = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.16, 0.14), frameMat);
+    fLeft.position.set(cx - 2.3, 2.12, -BOOTH_D / 2 + 0.08);
+    const fRight = fLeft.clone();
+    fRight.position.x = cx + 2.3;
+    const picLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 12), frameMat);
+    picLamp.rotation.z = Math.PI / 2;
+    picLamp.position.set(cx, 3.16, -BOOTH_D / 2 + 0.32);
+    group.add(fTop, fBot, fLeft, fRight, picLamp);
+
+    // ---- 2. 精雕 3D 密碼機與互動操作台 ----
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0x261c15, roughness: 0.65, metalness: 0.15 });
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.1, 1.35), deskMat);
+    deskTop.position.set(cx, 0.68, -BOOTH_D / 2 + 0.85);
+    group.add(deskTop);
+    for (const sx of [-1.25, 1.25]) {
+      for (const sz of [-0.52, 0.52]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.68, 0.1), deskMat);
+        leg.position.set(cx + sx, 0.34, -BOOTH_D / 2 + 0.85 + sz);
+        group.add(leg);
+      }
+    }
+
+    const machineRig = buildHeroMachine(level.machine, p.accent);
+    machineRig.group.position.set(cx, 0.73, -BOOTH_D / 2 + 0.72);
+    machineRig.group.scale.setScalar(0.68);
+    group.add(machineRig.group);
+
+    const machineProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 1.3, 1.35),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    proxy.position.copy(machine.position);
-    proxy.userData.kind = 'machine';
-    group.add(proxy);
-    this.interactables.push(proxy);
+    machineProxy.position.set(cx, 1.05, -BOOTH_D / 2 + 0.88);
+    machineProxy.userData.kind = 'machine';
+    machineProxy.userData.roomIndex = roomIdx;
+    group.add(machineProxy);
+    this.interactables.push(machineProxy);
 
-    // 3D 操作台：答案字磚槽＋實體按鈕（取代平面顯示板）
-    const answerLen = this.level.answer.length;
-    const rackMat = stdMaterial(0x2a2d33, 0.5, 0.4);
-    const rackBase = new THREE.Mesh(new THREE.BoxGeometry(Math.max(answerLen * 0.28, 1.6), 0.12, 0.5), rackMat);
-    rackBase.position.set(0, 0.95, -1.7);
+    // 3D 傾斜答案字磚槽架
+    const answerLen = level.answer.length;
+    const slotSpacing = answerLen > 9 ? 0.21 : 0.26;
+    const slotW = answerLen > 9 ? 0.18 : 0.22;
+    const rackW = Math.max(answerLen * slotSpacing + 0.24, 1.7);
+    const rackZ = -BOOTH_D / 2 + 1.36;
+
+    const rackBase = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.1, 0.36), stdMaterial(0x1b1f27, 0.5, 0.45));
+    rackBase.position.set(cx, 0.78, rackZ);
+    rackBase.rotation.x = 0.22;
     group.add(rackBase);
 
-    const slotMat = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.8 });
-    const slotW = 0.24;
-    const spacing = 0.28;
-    const startX = -((answerLen - 1) * spacing) / 2;
+    const answerTiles: RoomInstance['answerTiles'] = [];
+    const startX = -((answerLen - 1) * slotSpacing) / 2;
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x0f1218, roughness: 0.9 });
     for (let i = 0; i < answerLen; i += 1) {
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(slotW, 0.26, 0.06), slotMat);
-      slot.position.set(startX + i * spacing, 1.08, -1.7);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(slotW, 0.22, 0.05), slotMat);
+      slot.position.set(cx + startX + i * slotSpacing, 0.92, rackZ - 0.03);
+      slot.rotation.x = -0.25;
       group.add(slot);
-      this.tileSlots.push(slot);
 
-      const tile = new THREE.Mesh(
-        new THREE.BoxGeometry(0.2, 0.22, 0.05),
-        new THREE.MeshStandardMaterial({ color: p.accent, emissive: p.accent, emissiveIntensity: 0.25, roughness: 0.5 }),
-      );
-      tile.position.set(startX + i * spacing, 1.08, -1.66);
+      const tileMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: p.accent,
+        emissiveIntensity: 0.15,
+        roughness: 0.42,
+        metalness: 0.22,
+      });
+      const tile = new THREE.Mesh(new THREE.BoxGeometry(slotW - 0.02, 0.2, 0.045), tileMat);
+      tile.position.set(cx + startX + i * slotSpacing, 0.93, rackZ + 0.01);
+      tile.rotation.x = -0.25;
       tile.visible = false;
       group.add(tile);
-      this.answerTiles.push(tile);
+      answerTiles.push({ mesh: tile, baseY: 0.93, pop: 0, lastKey: '' });
     }
 
-    // 實體按鈕：退格（左）、提交（右）
-    const mkButton = (label: string, action: 'back' | 'submit', x: number, color: number) => {
+    // 桌上 3 顆實體機械按鍵
+    const buttonMeshes: RoomInstance['buttonMeshes'] = new Map();
+    const mkButton = (
+      mainLabel: string,
+      subLabel: string,
+      action: 'clear' | 'back' | 'submit',
+      xOffset: number,
+      bgHex: string,
+      accentBtnHex: string,
+    ) => {
+      const tex = makeButtonCapTexture(mainLabel, subLabel, bgHex, accentBtnHex);
+      this.roomTextures.push(tex);
+      const sideMat = stdMaterial(0x1e222a, 0.5, 0.5);
+      const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.2 });
       const btn = new THREE.Mesh(
-        new THREE.BoxGeometry(0.44, 0.16, 0.22),
-        new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }),
+        new THREE.BoxGeometry(0.36, 0.09, 0.2),
+        [sideMat, sideMat, topMat, sideMat, topMat, sideMat],
       );
-      btn.position.set(x, 1.0, -1.7);
+      btn.position.set(cx + xOffset, 0.78, rackZ + 0.04);
+      btn.rotation.x = 0.22;
       btn.userData.action = action;
-      const proxy = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+      btn.userData.roomIndex = roomIdx;
+
+      const proxy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.28, 0.34),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
       proxy.position.copy(btn.position);
       proxy.userData.action = action;
+      proxy.userData.roomIndex = roomIdx;
       group.add(btn, proxy);
       this.interactables.push(proxy);
-      void label;
+      buttonMeshes.set(action, { mesh: btn, baseY: 0.78, press: 0 });
     };
-    mkButton('退格', 'back', -(Math.max(answerLen * 0.28, 1.6) / 2 + 0.35), 0x4a3b22);
-    mkButton('提交', 'submit', Math.max(answerLen * 0.28, 1.6) / 2 + 0.35, 0x2a3b2a);
 
-    // 後牆玻璃（隔間與大展廳之間，落地至下沉地板）
+    const edge = rackW / 2 + 0.24;
+    mkButton('DEL', '退格', 'back', -edge, '#332515', '#e6b252');
+    mkButton('CLR', '清除', 'clear', -edge - 0.42, '#2d1c1e', '#f87171');
+    mkButton('ENTER', '提交', 'submit', edge, '#152e22', '#4ade80');
+
+    // ---- 3. 後牆全景觀景玻璃＋背光下沉大展廳導覽銘牌 ----
     const glassH = WALL_H - HALL_FLOOR;
     const glass = new THREE.Mesh(
       new THREE.PlaneGeometry(BOOTH_W, glassH),
       new THREE.MeshStandardMaterial({
         color: 0xbfe0ea,
         transparent: true,
-        opacity: 0.22,
-        roughness: 0.05,
-        metalness: 0.1,
+        opacity: 0.16,
+        roughness: 0.06,
+        metalness: 0.15,
         side: THREE.DoubleSide,
       }),
     );
-    glass.position.set(0, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
+    glass.position.set(cx, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
     group.add(glass);
 
-    // 玻璃金屬邊框
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3a4656, roughness: 0.6, metalness: 0.5 });
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, 0.08, 0.08), frameMat);
-    frameTop.position.set(0, WALL_H - 0.04, BOOTH_D / 2);
-    const frameBottom = frameTop.clone();
-    frameBottom.position.y = HALL_FLOOR + 0.04;
-    const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, glassH, 0.08), frameMat);
-    frameLeft.position.set(-BOOTH_W / 2, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
-    const frameRight = frameLeft.clone();
-    frameRight.position.x = BOOTH_W / 2;
-    group.add(frameTop, frameBottom, frameLeft, frameRight);
+    const mullionMat = stdMaterial(0x3a4656, 0.45, 0.65);
+    for (const mx of [-BOOTH_W / 2, -BOOTH_W / 6, BOOTH_W / 6, BOOTH_W / 2]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, glassH, 0.08), mullionMat);
+      bar.position.set(cx + mx, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
+      group.add(bar);
+    }
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(BOOTH_W, 0.09, 0.09), mullionMat);
+    topBar.position.set(cx, WALL_H - 0.045, BOOTH_D / 2);
+    group.add(topBar);
 
-    // 隔間中央上方黃色吊燈（吊線接天花板，燈泡加大發光）
-    const lamp = new THREE.Group();
-    const cordMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.6 });
-    const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12), cordMat);
-    canopy.position.y = WALL_H - 0.025;
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 8), cordMat);
-    cord.position.y = WALL_H - 0.325;
-    const shadeMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide });
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.32, 20, 1, true), shadeMat);
-    shade.position.y = 2.55;
-    const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xffe28a,
-      emissive: 0xffd24a,
-      emissiveIntensity: 1.7,
-      roughness: 0.4,
+    // 後玻璃牆背光導視與下沉大展廳介紹銘牌
+    const signTex = makeRearGlassSignageTexture(chapter, roomIdx, chapter.levels.length, accentHex);
+    this.roomTextures.push(signTex);
+    const signW = 2.18;
+    const signH = 0.98;
+    const signY = 1.44;
+    const signZ = BOOTH_D / 2 - 0.1;
+
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xffffff,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.36,
+      roughness: 0.28,
+      metalness: 0.15,
     });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), bulbMat);
-    bulb.position.y = 2.42;
-    const lampLight = new THREE.PointLight(0xffd24a, 1.6, 10, 1.6);
-    lampLight.position.set(0, 2.42, 0);
-    lamp.add(canopy, cord, shade, bulb, lampLight);
-    lamp.position.set(0, 0, 0);
-    group.add(lamp);
+    const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
+    signBoard.rotation.y = Math.PI;
+    signBoard.position.set(cx, signY, signZ);
+    group.add(signBoard);
 
-    // 側牆
-    const sideMat = new THREE.MeshStandardMaterial({ color: p.wall, roughness: 0.95 });
-    const left = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_D, WALL_H), sideMat);
-    left.rotation.y = Math.PI / 2;
-    left.position.set(-BOOTH_W / 2, WALL_H / 2, 0);
-    const right = left.clone();
-    right.rotation.y = -Math.PI / 2;
-    right.position.x = BOOTH_W / 2;
-    group.add(left, right);
+    const signBack = new THREE.Mesh(
+      new THREE.BoxGeometry(signW + 0.08, signH + 0.08, 0.035),
+      stdMaterial(0x161a22, 0.4, 0.72),
+    );
+    signBack.position.set(cx, signY, signZ + 0.022);
+    group.add(signBack);
 
-    // 前牆實體封閉＋四角立柱＋踢腳線（完整 3D 隔間）
+    // 玻璃銘牌四周黃銅支架與玻璃固定栓
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10), frameMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(cx + sx * (signW / 2 - 0.06), signY + sy * (signH / 2 - 0.06), signZ + 0.055);
+        group.add(bolt);
+      }
+    }
+
+    // ---- 4. 吊燈與落地擺鐘 ----
+    const chandelier = buildLightweightChandelier(WALL_H, p.accent);
+    chandelier.position.x = cx;
+    group.add(chandelier);
+
+    let clockRig: GrandfatherClockRig | null = null;
+    if (roomIdx === 0 || isLast) {
+      clockRig = buildGrandfatherClock(p.accent);
+      clockRig.group.position.set(cx + 2.52, 0, 2.28);
+      clockRig.group.rotation.y = -Math.PI * 0.78;
+      group.add(clockRig.group);
+    }
+
+    // ---- 5. 隔間護牆板（左右門洞實體連通）與四角立柱 ----
+    const sideMat = new THREE.MeshStandardMaterial({
+      map: getWallPanelTexture(p.wall),
+      roughness: 0.88,
+    });
+    if (roomIdx === 0) {
+      const solidLeft = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_D, WALL_H), sideMat);
+      solidLeft.rotation.y = Math.PI / 2;
+      solidLeft.position.set(cx - BOOTH_W / 2, WALL_H / 2, 0);
+      group.add(solidLeft);
+    } else {
+      this.buildSideWallWithDoorway(cx - BOOTH_W / 2, true, sideMat, group);
+    }
+    this.buildSideWallWithDoorway(cx + BOOTH_W / 2, false, sideMat, group);
+
     const frontWall = new THREE.Mesh(new THREE.PlaneGeometry(BOOTH_W, WALL_H), sideMat);
-    frontWall.position.set(0, WALL_H / 2, -BOOTH_D / 2);
+    frontWall.position.set(cx, WALL_H / 2, -BOOTH_D / 2);
     group.add(frontWall);
-    const colCornerMat = stdMaterial(dim(p.wall, 0.85), 0.9);
+
+    const cornerMat = stdMaterial(dim(p.wall, 0.78), 0.82);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const col = new THREE.Mesh(new THREE.BoxGeometry(0.25, WALL_H, 0.25), colCornerMat);
-        col.position.set(sx * (BOOTH_W / 2 - 0.12), WALL_H / 2, sz * (BOOTH_D / 2 - 0.12));
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.24, WALL_H, 0.24), cornerMat);
+        col.position.set(cx + sx * (BOOTH_W / 2 - 0.12), WALL_H / 2, sz * (BOOTH_D / 2 - 0.12));
         group.add(col);
       }
     }
-    const baseMat = stdMaterial(dim(p.wall, 0.6), 0.9);
-    for (const sx of [-1, 1]) {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, BOOTH_D), baseMat);
-      base.position.set(sx * (BOOTH_W / 2 - 0.03), 0.06, 0);
-      group.add(base);
-    }
 
-    // 工具牆（繪製該關專用參考資料）
-    if (this.level.toolWall) {
+    // ---- 6. 左側工具牆（置於前左牆 z = -1.45，完全避開 z = 0.85 連通門洞） ----
+    if (level.toolWall) {
       const toolCanvas = document.createElement('canvas');
       toolCanvas.width = 1024;
       toolCanvas.height = 640;
       drawToolWall(toolCanvas, {
-        kind: this.level.toolWall.kind,
-        title: this.level.toolWall.title,
-        data: this.level.toolWall.data,
-        ciphertext: this.level.ciphertext,
+        kind: level.toolWall.kind,
+        title: level.toolWall.title,
+        data: level.toolWall.data,
+        ciphertext: level.ciphertext,
       });
       const toolTex = new THREE.CanvasTexture(toolCanvas);
       toolTex.anisotropy = 8;
       toolTex.colorSpace = THREE.SRGBColorSpace;
+      this.roomTextures.push(toolTex);
+
+      const toolZ = -1.45;
       const tool = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.6, 1.7),
-        new THREE.MeshStandardMaterial({ map: toolTex, roughness: 0.9 }),
+        new THREE.PlaneGeometry(2.55, 1.62),
+        new THREE.MeshStandardMaterial({ map: toolTex, roughness: 0.8 }),
       );
       tool.rotation.y = Math.PI / 2;
-      tool.position.set(-BOOTH_W / 2 + 0.05, 1.6, 0);
+      tool.position.set(cx - BOOTH_W / 2 + 0.06, 1.68, toolZ);
       tool.userData.kind = 'tool';
-      const toolBack = new THREE.Mesh(
-        new THREE.BoxGeometry(0.1, 1.86, 2.76),
-        stdMaterial(dim(p.wall, 0.7), 0.9),
-      );
-      toolBack.position.set(-BOOTH_W / 2 + 0.02, 1.6, 0);
-      group.add(tool, toolBack);
+      tool.userData.roomIndex = roomIdx;
+
+      const toolFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.76, 2.7), frameMat);
+      toolFrame.position.set(cx - BOOTH_W / 2 + 0.02, 1.68, toolZ);
+      group.add(tool, toolFrame);
       this.interactables.push(tool);
     }
 
-    // 出口門（右側）
-    const door = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 2.2, 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x4a3b22, roughness: 0.7 }),
-    );
-    door.position.set(BOOTH_W / 2 - 0.06, 1.1, -1.2);
-    door.userData.kind = 'door';
-    group.add(door);
+    // ---- 7. 右側連通保險庫大門＋紅綠狀態指示燈 ----
+    const doorRig = buildCorridorDoor(p.accent, isLast);
+    doorRig.group.position.set(cx + BOOTH_W / 2 - 0.02, 0, DOOR_Z);
+    doorRig.update(preUnlocked ? 1 : 0, preUnlocked, 0);
+    group.add(doorRig.group);
+
     const doorProxy = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 2.4, 1.6),
+      new THREE.BoxGeometry(0.65, DOOR_H, DOOR_W),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    doorProxy.position.copy(door.position);
+    doorProxy.position.set(cx + BOOTH_W / 2 - 0.14, DOOR_H / 2, DOOR_Z);
     doorProxy.userData.kind = 'door';
+    doorProxy.userData.roomIndex = roomIdx;
     group.add(doorProxy);
-    this.doorMesh = door;
     this.interactables.push(doorProxy);
 
-    // 中央教學塔（玻璃外的大展廳中，立於下沉地板）
-    this.tower = new THREE.Group();
-    const pedestal = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.3, 1.2),
-      stdMaterial(dim(p.wall, 0.8), 0.85),
-    );
-    pedestal.position.y = HALL_FLOOR + 0.15;
-    const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.5, 0.65, 2.2, 20),
-      new THREE.MeshStandardMaterial({ color: p.wall, emissive: p.accent, emissiveIntensity: 0.25, roughness: 0.6 }),
-    );
-    core.position.y = HALL_FLOOR + 0.3 + 1.1;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.8, 0.05, 10, 32),
-      new THREE.MeshStandardMaterial({ color: p.accent, emissive: p.accent, emissiveIntensity: 0.6 }),
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = HALL_FLOOR + 1.5;
-    this.tower.add(pedestal, core, ring);
-    this.tower.position.set(0, 0, HALL_CENTER_Z);
-    group.add(this.tower);
+    return {
+      index: roomIdx,
+      centerX: cx,
+      level,
+      input: preUnlocked ? level.answer : '',
+      status: preUnlocked ? 'ok' : 'idle',
+      attempts: 0,
+      elapsed: 0,
+      doorOpen: preUnlocked,
+      openProgress: preUnlocked ? 1 : 0,
+      hintActive: false,
+      hintSent: false,
+      solvedNotified: preUnlocked,
+      machineRig,
+      doorRig,
+      clockRig,
+      answerTiles,
+      buttonMeshes,
+    };
   }
 
   private submit(): void {
-    if (!this.level) return;
+    const room = this.activeRoom;
+    if (!this.level || !this.chapter || !room) return;
+    this.attempts += 1;
     if (normalize(this.input) === normalize(this.level.answer)) {
       this.status = 'ok';
       this.doorOpen = true;
+      room.doorOpen = true;
+      room.status = 'ok';
+      room.input = this.input;
       sfx.ok();
-      this.cb.onSolved(this.level.id, this.chapter!.index, this.levelIndex, this.level.answer);
+      sfx.door();
+      sfx.clockChime();
+      room.clockRig?.triggerChime();
+
+      // 解鎖成功後收回 3D 鍵盤，讓玩家清楚看見大門紅燈轉綠並緩慢開啟
+      this.focused = 'none';
+      this.focusAligning = false;
+      this.keyboard3d.setOpen(false);
+
+      if (!room.solvedNotified) {
+        room.solvedNotified = true;
+        this.cb.onSolved(this.level.id, this.chapter.index, this.levelIndex, this.level.answer, {
+          timeSec: Math.max(1, Math.round(this.levelElapsed)),
+          attempts: this.attempts,
+          codexUnlockId: this.level.codexUnlockId,
+        });
+      }
     } else {
       this.status = 'wrong';
-      this.wrongCount += 1;
+      this.shakeTimer = this.reducedMotion ? 0 : 0.28;
       sfx.error();
     }
+    this.syncRoomStateFromActive();
     this.pushUI();
   }
 
@@ -768,26 +2044,41 @@ export class MuseumGame {
     if (this.levelIndex + 1 < this.chapter.levels.length) {
       sfx.door();
       this.loadLevel(this.levelIndex + 1);
+    } else if (!this.chapterCompleteTriggered) {
+      this.chapterCompleteTriggered = true;
+      sfx.ok();
+      this.unfocus();
+      this.exitPointerLockSafe();
+      this.cb.onChapterComplete(this.chapter.index);
     }
   }
 
   private pushUI(): void {
     if (!this.level || !this.chapter) return;
+    const isLastLevel = this.levelIndex + 1 >= this.chapter.levels.length;
     const prompt =
-      this.focused === 'machine'
-        ? '打字輸入答案，Enter 提交'
-        : this.focused === 'door' && this.doorOpen
-          ? 'Enter 進入下一關'
-          : this.focused === 'tool'
-            ? '檢視工具牆'
-            : '看向機器並點擊聚焦';
+      this.inspecting !== 'none'
+        ? '近距離檢視中 · 按 F 或點擊畫面返回'
+        : this.focused === 'machine'
+          ? '密碼輸入中 · 點擊 3D 鍵盤或直接打字，移動即可收回鍵盤'
+          : this.doorOpen
+            ? isLastLevel
+              ? '綠燈已亮 · 步行穿過右側開啟大門完成本章節'
+              : '綠燈已亮 · 步行穿過右側開啟大門前往下一展間（可自由回溯）'
+            : this.canFocusInput
+              ? '準星已對準密碼機 · 點擊或按 E 展開 3D 機械鍵盤'
+              : '對準密碼機輸入密碼 · 點擊展示牆近看 · Tab 開啟工作台';
+
     this.cb.onUI({
       screen: 'level',
+      chapterIndex: this.chapter.index,
       chapterName: this.chapter.name,
       chapterSubtitle: this.chapter.subtitle,
+      chapterEra: this.chapter.era,
       levelId: this.level.id,
       levelTitle: this.level.title,
       answerLabel: this.level.answerLabel,
+      answerLength: this.level.answer.length,
       input: this.input,
       status: this.status,
       prompt,
@@ -796,77 +2087,393 @@ export class MuseumGame {
       levelCount: this.chapter.levels.length,
       hint: this.hintActive,
       focused: this.focused,
+      hovered: this.hovered,
       doorOpen: this.doorOpen,
+      inspecting: this.inspecting,
+      flashlightOn: this.flashlightOn,
+      elapsedSec: Math.floor(this.levelElapsed),
+      isLastLevel,
+      canFocusInput: this.canFocusInput,
+      currentRoomIndex: this.levelIndex,
+      doorStates: this.rooms.map((r) => r.doorOpen),
+      keyboard3dOpen: this.keyboard3d.isOpen(),
     });
+  }
+
+  /** 判斷座標 (x, z) 是否在合法可步行區域（展間內部或已開啟大門之連通廊道）。 */
+  private isWalkablePosition(x: number, z: number): boolean {
+    const count = this.rooms.length;
+    if (count === 0) return false;
+
+    const minX = -2.55;
+    const maxX = (count - 1) * ROOM_SPACING + 2.55;
+    if (x < minX || x > maxX) return false;
+
+    // 1. 檢查是否位於任一展間內部安全範圍
+    for (let i = 0; i < count; i += 1) {
+      const cx = this.rooms[i].centerX;
+      if (x >= cx - 2.55 && x <= cx + 2.55) {
+        return z >= -1.05 && z <= 2.55;
+      }
+    }
+
+    // 2. 否則必位於相鄰兩展間的連通廊道內：僅當左側展間門已解鎖且開啟至可通行程度時允許通過
+    for (let i = 0; i < count - 1; i += 1) {
+      const leftBound = this.rooms[i].centerX + 2.55;
+      const rightBound = this.rooms[i + 1].centerX - 2.55;
+      if (x > leftBound && x < rightBound) {
+        const passable = this.rooms[i].doorOpen && this.rooms[i].openProgress >= 0.45;
+        if (!passable) return false;
+        return z >= DOOR_Z - 0.44 && z <= DOOR_Z + 0.44;
+      }
+    }
+
+    return false;
+  }
+
+  private computeCanFocusInput(): boolean {
+    if (this.overlayOpen || this.inspecting !== 'none' || !this.activeRoom) return false;
+    if (
+      this.hovered === 'machine' ||
+      this.hovered === 'submit' ||
+      this.hovered === 'back' ||
+      this.hovered === 'clear'
+    ) {
+      return true;
+    }
+    const cx = this.activeRoom.centerX;
+    const deskTarget = new THREE.Vector3(cx, 0.98, -BOOTH_D / 2 + 0.95);
+    const toDesk = deskTarget.sub(this.camera.position);
+    const dist = toDesk.length();
+    if (dist > 4.4) return false;
+    toDesk.normalize();
+    const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+    return lookDir.dot(toDesk) > 0.84;
+  }
+
+  private updateAnswerTilesForRoom(room: RoomInstance, dt: number): void {
+    const accent = this.chapter?.palette.accent ?? 0xd9a441;
+    for (let i = 0; i < room.answerTiles.length; i += 1) {
+      const entry = room.answerTiles[i];
+      const ch = room.input[i];
+      const wasVisible = entry.mesh.visible;
+      entry.mesh.visible = ch !== undefined;
+      if (ch) {
+        const texKey = `${ch}-${room.status}`;
+        if (entry.lastKey !== texKey) {
+          const mat = entry.mesh.material as THREE.MeshStandardMaterial;
+          mat.map = getLetterTileTexture(ch, room.status);
+          mat.emissive.setHex(
+            room.status === 'ok' ? 0x22c55e : room.status === 'wrong' ? 0xef4444 : accent,
+          );
+          mat.emissiveIntensity = room.status === 'ok' ? 0.55 : room.status === 'wrong' ? 0.45 : 0.22;
+          mat.needsUpdate = true;
+          entry.lastKey = texKey;
+          if (!wasVisible) entry.pop = 1;
+        }
+        if (entry.pop > 0) {
+          entry.pop = Math.max(0, entry.pop - dt * 8);
+          entry.mesh.position.y = entry.baseY + Math.sin(entry.pop * Math.PI) * 0.055;
+        }
+      } else {
+        entry.lastKey = '';
+      }
+    }
   }
 
   private loop = (): void => {
     this.raf = requestAnimationFrame(this.loop);
-    const dt = this.clock.getDelta();
-    this.idleTimer += dt;
+    const dt = Math.min(0.05, this.clock.getDelta());
+    const elapsed = this.clock.elapsedTime;
 
-    // 移動（鍵盤 WASD 或觸控搖桿軸）
-    const speed = 2.4 * dt;
-    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const move = new THREE.Vector3();
-    if (this.keys.has('KeyW') || this.moveAxis.z > 0) move.add(forward);
-    if (this.keys.has('KeyS') || this.moveAxis.z < 0) move.sub(forward);
-    if (this.keys.has('KeyD') || this.moveAxis.x > 0) move.add(right);
-    if (this.keys.has('KeyA') || this.moveAxis.x < 0) move.sub(right);
-    const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
-    if (axisMag > 0.05) {
-      move.normalize().multiplyScalar(speed * Math.min(1, axisMag));
-      this.camera.position.add(move);
-      this.camera.position.x = Math.max(-2.4, Math.min(2.4, this.camera.position.x));
-      this.camera.position.z = Math.max(-2.4, Math.min(2.4, this.camera.position.z));
-      this.idleTimer = 0;
+    // 360° 3D 模型鑑賞室鏡頭
+    if (this.showcaseMode) {
+      this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
+      if (this.showcaseAutoRotate && !this.showcaseDragging && !this.reducedMotion) {
+        this.showcaseYaw += dt * 0.32;
+      }
+      const lookY = this.showcaseKind === 'clock' ? 1.05 : 0.48;
+      const r = this.showcaseDist;
+      this.camera.position.set(
+        Math.sin(this.showcaseYaw) * Math.cos(this.showcasePitch) * r,
+        lookY + Math.sin(this.showcasePitch) * r,
+        Math.cos(this.showcaseYaw) * Math.cos(this.showcasePitch) * r,
+      );
+      this.camera.lookAt(0, lookY, 0);
+      this.showcaseMachineRig?.update(dt, elapsed);
+      this.showcaseClockRig?.update(dt, elapsed);
+      this.animateDust(dt);
+      this.renderer.render(this.scene, this.camera);
+      return;
     }
-    this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.y = this.yaw;
-    this.camera.rotation.x = this.pitch;
 
-    if (this.tower) {
-      this.tower.rotation.y += dt * 0.4;
-      if (this.hintActive) {
-        const pulse = 0.5 + Math.sin(performance.now() * 0.006) * 0.3;
-        this.tower.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            const mat = obj.material as THREE.MeshStandardMaterial;
-            if (mat.emissive) mat.emissiveIntensity = pulse;
+    // 大廳 3D 環繞鏡頭
+    if (!this.chapter) {
+      this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
+      const angle = this.reducedMotion ? 0.45 : elapsed * 0.14;
+      this.camera.position.set(Math.sin(angle) * 5.4, 2.35, Math.cos(angle) * 5.4);
+      this.camera.lookAt(0, 1.35, 0);
+      this.towerRig?.update(dt, elapsed, false);
+      this.animateDust(dt);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    const active = this.activeRoom;
+    const cx = active?.centerX ?? 0;
+
+    if (!this.overlayOpen) {
+      this.levelElapsed += dt;
+      this.idleTimer += dt;
+      if (active) active.elapsed = this.levelElapsed;
+    }
+
+    if (this.status !== 'ok' && Math.floor(this.levelElapsed) !== this.lastTimerPush) {
+      this.lastTimerPush = Math.floor(this.levelElapsed);
+      this.pushUI();
+    }
+
+    // 偵測輸入模式中的移動行為 -> 自動退出並收回 3D 機械鍵盤
+    const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
+    const hasMoveKey =
+      this.keys.has('KeyW') ||
+      this.keys.has('KeyS') ||
+      this.keys.has('KeyA') ||
+      this.keys.has('KeyD') ||
+      this.keys.has('ArrowUp') ||
+      this.keys.has('ArrowDown') ||
+      this.keys.has('ArrowLeft') ||
+      this.keys.has('ArrowRight');
+
+    if (this.focused === 'machine' && (axisMag > 0.15 || hasMoveKey)) {
+      this.unfocus();
+    }
+
+    // 檢視縮放 / 密碼機平滑對準 / 平滑返回 / 連通廊道第一人稱步行
+    if (this.inspecting === 'wall') {
+      const targetPos = new THREE.Vector3(cx, 2.12, -0.45);
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      this.yaw += shortestAngleDelta(this.yaw, 0) * Math.min(1, dt * 8);
+      this.pitch += (0 - this.pitch) * Math.min(1, dt * 8);
+    } else if (this.inspecting === 'tool') {
+      const targetPos = new THREE.Vector3(cx - 0.78, 1.68, -1.45);
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      this.yaw += shortestAngleDelta(this.yaw, Math.PI / 2) * Math.min(1, dt * 8);
+      this.pitch += (0 - this.pitch) * Math.min(1, dt * 8);
+    } else if (this.inspectReturning) {
+      const alpha = Math.min(1, dt * 10);
+      this.camera.position.lerp(this.savedCamPos, alpha);
+      this.yaw += shortestAngleDelta(this.yaw, this.savedYaw) * alpha;
+      this.pitch += (this.savedPitch - this.pitch) * alpha;
+      if (this.camera.position.distanceTo(this.savedCamPos) < 0.025) {
+        this.camera.position.copy(this.savedCamPos);
+        this.yaw = this.savedYaw;
+        this.pitch = this.savedPitch;
+        this.inspectReturning = false;
+      }
+    } else if (this.focused === 'machine' && this.focusAligning) {
+      const alpha = this.reducedMotion ? 1 : Math.min(1, dt * 7.5);
+      const focusPos = new THREE.Vector3(cx, 1.48, -0.35);
+      this.camera.position.lerp(focusPos, alpha);
+      this.yaw += shortestAngleDelta(this.yaw, 0) * alpha;
+      this.pitch += (-0.22 - this.pitch) * alpha;
+      if (this.camera.position.distanceTo(focusPos) < 0.02 && Math.abs(shortestAngleDelta(this.yaw, 0)) < 0.015) {
+        this.camera.position.copy(focusPos);
+        this.yaw = 0;
+        this.pitch = -0.22;
+        this.focusAligning = false;
+      }
+    } else if (!this.overlayOpen && this.focused !== 'machine') {
+      const speed = 2.85 * dt;
+      const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const move = new THREE.Vector3();
+
+      let keyMoved = false;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) {
+        move.add(forward);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) {
+        move.sub(forward);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) {
+        move.add(right);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) {
+        move.sub(right);
+        keyMoved = true;
+      }
+
+      if (axisMag > 0.05) {
+        move.addScaledVector(right, this.moveAxis.x);
+        move.addScaledVector(forward, this.moveAxis.z);
+      }
+
+      if (move.lengthSq() > 0.0001) {
+        const mag = keyMoved ? 1 : Math.min(1, axisMag);
+        move.normalize().multiplyScalar(speed * mag);
+
+        const curX = this.camera.position.x;
+        const curZ = this.camera.position.z;
+        let nextX = curX + move.x;
+        let nextZ = curZ + move.z;
+
+        // 通過開啟的連通門洞時柔和導引至門洞中心，避免卡門框
+        if (Math.abs(move.x) > 0.0001 && Math.abs(curZ - DOOR_Z) < 0.72) {
+          const roomBoundary = Math.round((nextX - BOOTH_W / 2) / ROOM_SPACING) * ROOM_SPACING + BOOTH_W / 2;
+          if (Math.abs(nextX - roomBoundary) < 0.85 && !this.isWalkablePosition(nextX, curZ)) {
+            const guidedZ = curZ + (DOOR_Z - curZ) * Math.min(1, dt * 10);
+            if (this.isWalkablePosition(nextX, guidedZ)) {
+              nextZ = guidedZ;
+            }
           }
-        });
+        }
+
+        // X 與 Z 分軸碰撞滑行
+        const resolvedX = this.isWalkablePosition(nextX, curZ) ? nextX : curX;
+        const resolvedZ = this.isWalkablePosition(resolvedX, nextZ) ? nextZ : curZ;
+        this.camera.position.x = resolvedX;
+        this.camera.position.z = resolvedZ;
+
+        this.idleTimer = 0;
+        if (!this.reducedMotion) {
+          this.bobPhase += dt * 9.5;
+          this.camera.position.y = this.baseEyeY + Math.sin(this.bobPhase) * 0.024;
+        }
+      } else {
+        this.camera.position.y += (this.baseEyeY - this.camera.position.y) * Math.min(1, dt * 8);
       }
     }
 
-    // 閒置 90 秒觸發教學板引導
-    if (!this.hintActive && this.status === 'idle' && this.idleTimer > 90) {
+    // 依玩家當前 X 座標自動切換所在展間（支援往返任意已解鎖展間）
+    if (this.rooms.length > 0 && this.inspecting === 'none') {
+      const nearestRoom = Math.max(
+        0,
+        Math.min(this.rooms.length - 1, Math.round(this.camera.position.x / ROOM_SPACING)),
+      );
+      if (nearestRoom !== this.levelIndex) {
+        this.switchActiveRoom(nearestRoom);
+      }
+
+      // 若玩家步入最後一間已開啟之章節出口門檻，觸發章節完成
+      const lastRoom = this.rooms[this.rooms.length - 1];
+      if (
+        !this.chapterCompleteTriggered &&
+        lastRoom.doorOpen &&
+        lastRoom.openProgress >= 0.7 &&
+        this.camera.position.x >= lastRoom.centerX + 2.42 &&
+        Math.abs(this.camera.position.z - DOOR_Z) < 0.65
+      ) {
+        this.advance();
+      }
+    }
+
+    // 答錯輕微阻尼鏡頭震動（始終維持 Z 翻滾為 0）
+    let shakeYaw = 0;
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      shakeYaw = Math.sin(this.shakeTimer * 48) * 0.018 * (this.shakeTimer / 0.28);
+    }
+    this.camera.rotation.set(this.pitch, this.yaw + shakeYaw, 0, 'YXZ');
+
+    // 更新 3D 彈出式機械鍵盤動畫
+    this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
+
+    // 隨身手電筒與展間跟隨主燈
+    if (this.flashlightOn) {
+      this.flashlight.position.copy(this.camera.position);
+      const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+      this.flashlightTarget.position.copy(this.camera.position).addScaledVector(lookDir, 4);
+    }
+
+    const followAlpha = Math.min(1, dt * 5);
+    const activeX = this.activeRoom?.centerX ?? 0;
+    if (this.activeChandelierLight) {
+      this.activeChandelierLight.position.x += (activeX - this.activeChandelierLight.position.x) * followAlpha;
+    }
+    if (this.activeDeskLight) {
+      this.activeDeskLight.position.x += (activeX - this.activeDeskLight.position.x) * followAlpha;
+    }
+    if (this.hallFollowLight) {
+      this.hallFollowLight.position.x += (activeX - this.hallFollowLight.position.x) * followAlpha;
+    }
+
+    // 準星互動目標與密碼輸入台瞄準偵測
+    if (!this.overlayOpen && this.inspecting === 'none') {
+      const hit = this.getCenterHit();
+      const nextHover: InteractKind = hit
+        ? ((hit.userData.action ?? hit.userData.kind ?? 'none') as InteractKind)
+        : 'none';
+      const nextCanFocus = this.computeCanFocusInput();
+      if (nextHover !== this.hovered || nextCanFocus !== this.canFocusInput) {
+        this.hovered = nextHover;
+        this.canFocusInput = nextCanFocus;
+        this.pushUI();
+      }
+    }
+
+    // 更新全部展間之密碼機、大門緩慢開啟（~1.4s）、紅綠指示燈、擺鐘、實體按鈕與字磚
+    for (const room of this.rooms) {
+      if (Math.abs(room.index - this.levelIndex) <= 1) {
+        room.machineRig.update(dt, elapsed);
+      }
+      room.clockRig?.update(dt, elapsed);
+
+      const targetOpen = room.doorOpen ? 1 : 0;
+      if (room.openProgress !== targetOpen) {
+        const step = this.reducedMotion ? 1 : dt / DOOR_OPEN_DURATION;
+        if (room.openProgress < targetOpen) {
+          room.openProgress = Math.min(targetOpen, room.openProgress + step);
+        } else {
+          room.openProgress = Math.max(targetOpen, room.openProgress - step);
+        }
+      }
+      room.doorRig.update(room.openProgress, room.doorOpen, elapsed);
+
+      room.buttonMeshes.forEach((b) => {
+        if (b.press > 0) {
+          b.press = Math.max(0, b.press - dt * 7);
+          b.mesh.position.y = b.baseY - Math.sin(b.press * Math.PI) * 0.032;
+        }
+      });
+
+      this.updateAnswerTilesForRoom(room, dt);
+    }
+
+    this.towerRig?.update(dt, elapsed, this.hintActive);
+    this.animateDust(dt);
+
+    if (!this.hintActive && this.status === 'idle' && this.idleTimer > 60) {
       this.hintActive = true;
       if (!this.hintSent) {
         this.hintSent = true;
         sfx.hint();
       }
+      this.syncRoomStateFromActive();
       this.pushUI();
-    }
-
-    // 3D 字磚槽即時更新
-    for (let i = 0; i < this.answerTiles.length; i += 1) {
-      const tile = this.answerTiles[i];
-      const ch = this.input[i];
-      tile.visible = ch !== undefined;
-      if (ch) {
-        const mat = tile.material as THREE.MeshStandardMaterial;
-        mat.map = letterTexture(ch);
-        mat.emissiveIntensity = this.status === 'ok' ? 0.6 : this.status === 'wrong' ? 0.5 : 0.25;
-        mat.needsUpdate = true;
-      }
     }
 
     this.renderer.render(this.scene, this.camera);
   };
 
+  private animateDust(dt: number): void {
+    if (!this.dustPoints || this.reducedMotion) return;
+    const pos = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i += 1) {
+      let y = pos.getY(i) + dt * 0.045;
+      if (y > WALL_H) y = 0.25;
+      pos.setY(i, y);
+    }
+    pos.needsUpdate = true;
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.raf);
+    sfx.stopAmbient();
+    this.exitPointerLockSafe();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -876,8 +2483,13 @@ export class MuseumGame {
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.renderer.domElement.removeEventListener('pointercancel', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.keyboard3d?.dispose();
     this.clearRoom();
+    disposeAllCachedTextures();
     this.renderer.dispose();
-    this.container.removeChild(this.renderer.domElement);
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
   }
 }

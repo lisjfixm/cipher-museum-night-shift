@@ -1,11 +1,12 @@
 {
   "name": "cipher-museum-night-shift",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "build:single": "node tools/build-single.mjs",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/game/*.test.ts"

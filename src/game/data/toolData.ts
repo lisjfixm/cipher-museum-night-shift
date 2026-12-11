@@ -1,16 +1,52 @@
-// 工具牆參考資料：摩斯表、常見字、雙字母組合、工具牆貼圖繪製。
+// 工具牆參考資料與高解析 Canvas 繪製（v1.3.0）：
+// 支援全 22 種密碼學工具牆（涵蓋第 1–6 章：新增欄位換位、敲擊碼、普萊費爾、比菲德）。
 
-export const MORSE: Record<string, string> = {
-  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.',
-  G: '--.', H: '....', I: '..', J: '.---', K: '-.-', L: '.-..',
-  M: '--', N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.',
-  S: '...', T: '-', U: '..-', V: '...-', W: '.--', X: '-..-',
-  Y: '-.--', Z: '--..',
-};
+import {
+  ALPHABET,
+  bigramFrequency,
+  ENGLISH_FREQUENCY,
+  keywordTable,
+  letterFrequency,
+  MORSE_MAP,
+} from '../crypto/cipher';
 
-export const COMMON_WORDS = ['THE', 'AND', 'THAT', 'FOR', 'WITH', 'YOU', 'THEY', 'THIS', 'HAVE', 'NOT'];
+export const MORSE = MORSE_MAP;
 
-export const COMMON_BIGRAMS = ['TH', 'HE', 'AN', 'ER', 'IN', 'ON', 'AT', 'EN', 'ND', 'RE'];
+export const COMMON_WORDS = ['THE', 'AND', 'THAT', 'FOR', 'WITH', 'HAVE', 'THIS', 'FROM', 'THEY', 'WERE'];
+
+export const COMMON_BIGRAMS = ['TH', 'HE', 'IN', 'ER', 'AN', 'RE', 'ON', 'AT', 'EN', 'ND'];
+
+/** 標準 5×5 敲擊碼字母方陣（C 與 K 共用第 1 列第 3 欄）。 */
+export const TAP_CODE_GRID = 'ABCDEFGHIJLMNOPQRSTUVWXYZ';
+
+/** 標準 5×5 波利比奧斯／普萊費爾／比菲德基礎方陣（I 與 J 共用）。 */
+export const FIVE_BY_FIVE_IJ_GRID = 'ABCDEFGHIKLMNOPQRSTUVWXYZ';
+
+/** 所有已實作繪製邏輯的 22 種工具牆類型清單。 */
+export const SUPPORTED_TOOL_WALL_KINDS = [
+  'morse',
+  'brute26',
+  'frequency',
+  'shiftWheel',
+  'substitution',
+  'commonWords',
+  'bigram',
+  'keywordTable',
+  'atbash',
+  'railFence',
+  'polybius',
+  'vigenere',
+  'rotor',
+  'a1z26',
+  'baconian',
+  'affine',
+  'xor',
+  'composite',
+  'columnar',
+  'tapcode',
+  'playfair',
+  'bifid',
+] as const;
 
 export interface ToolDrawInput {
   kind: string;
@@ -19,18 +55,109 @@ export interface ToolDrawInput {
   ciphertext?: string;
 }
 
-function fill(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#10130f';
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(217,164,65,0.5)';
-  ctx.strokeRect(10, 10, w - 20, h - 20);
+/** 依關鍵字建構 5×5 方陣（J 併入 I，去重後補齊剩餘字母）。 */
+export function buildFiveByFiveSquare(keyword = ''): { grid: string; keyLen: number } {
+  const seen: string[] = [];
+  const cleanKey = keyword.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  for (const ch of cleanKey) {
+    if (!seen.includes(ch)) seen.push(ch);
+  }
+  const keyLen = seen.length;
+  for (const ch of FIVE_BY_FIVE_IJ_GRID) {
+    if (!seen.includes(ch)) seen.push(ch);
+  }
+  return { grid: seen.join(''), keyLen };
 }
 
-function drawTitle(ctx: CanvasRenderingContext2D, title: string, w: number): void {
+function drawFrame(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#12161d');
+  grad.addColorStop(1, '#0b0e13');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // 細微網格紋理
+  ctx.strokeStyle = 'rgba(217,164,65,0.06)';
+  ctx.lineWidth = 1;
+  for (let x = 40; x < w; x += 40) {
+    ctx.beginPath();
+    ctx.moveTo(x, 16);
+    ctx.lineTo(x, h - 16);
+    ctx.stroke();
+  }
+  for (let y = 40; y < h; y += 40) {
+    ctx.beginPath();
+    ctx.moveTo(16, y);
+    ctx.lineTo(w - 16, y);
+    ctx.stroke();
+  }
+
+  // 雙層黃銅邊框與角飾
+  ctx.strokeStyle = 'rgba(217,164,65,0.65)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
+  ctx.strokeStyle = 'rgba(217,164,65,0.28)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(20, 20, w - 40, h - 40);
+}
+
+function drawHeader(ctx: CanvasRenderingContext2D, title: string, w: number): void {
   ctx.fillStyle = '#d9a441';
-  ctx.font = 'bold 30px "Noto Sans TC", monospace';
+  ctx.font = 'bold 30px "Noto Sans TC", "IBM Plex Mono", monospace';
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
   ctx.fillText(title, 36, 52);
+
+  ctx.strokeStyle = 'rgba(217,164,65,0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(36, 76);
+  ctx.lineTo(w - 36, 76);
+  ctx.stroke();
+}
+
+/** 繪製共用 5×5 方陣元件（供 Playfair 與 Bifid 工具牆使用）。 */
+function drawFiveByFiveGrid(
+  ctx: CanvasRenderingContext2D,
+  grid: string,
+  keyLen: number,
+  startX: number,
+  startY: number,
+  cell: number,
+  mergeChar: 'I' | 'C',
+): void {
+  ctx.textBaseline = 'middle';
+  for (let c = 0; c < 5; c += 1) {
+    ctx.fillStyle = '#d9a441';
+    ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(c + 1), startX + c * cell + (cell - 6) / 2, startY - 18);
+  }
+  for (let r = 0; r < 5; r += 1) {
+    ctx.fillStyle = '#d9a441';
+    ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(r + 1), startX - 16, startY + r * cell + (cell - 6) / 2);
+    for (let c = 0; c < 5; c += 1) {
+      const idx = r * 5 + c;
+      const x = startX + c * cell;
+      const y = startY + r * cell;
+      const isKey = idx < keyLen;
+      ctx.fillStyle = isKey ? 'rgba(217,164,65,0.22)' : 'rgba(130,185,255,0.09)';
+      ctx.fillRect(x, y, cell - 6, cell - 6);
+      ctx.strokeStyle = isKey ? 'rgba(240,192,90,0.72)' : 'rgba(158,197,232,0.42)';
+      ctx.lineWidth = isKey ? 1.8 : 1.2;
+      ctx.strokeRect(x, y, cell - 6, cell - 6);
+
+      const ch = grid[idx] ?? '';
+      const label = ch === mergeChar ? (mergeChar === 'I' ? 'I/J' : 'C/K') : ch;
+      ctx.fillStyle = isKey ? '#f5d27a' : '#e8eef7';
+      ctx.font = label.length > 1 ? 'bold 20px "IBM Plex Mono", monospace' : 'bold 24px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x + (cell - 6) / 2, y + (cell - 6) / 2 + 1);
+    }
+  }
+  ctx.textAlign = 'left';
 }
 
 /** 產生工具牆 CanvasTexture 所需的畫布內容。 */
@@ -38,96 +165,785 @@ export function drawToolWall(canvas: HTMLCanvasElement, input: ToolDrawInput): v
   const ctx = canvas.getContext('2d')!;
   const w = canvas.width;
   const h = canvas.height;
-  fill(ctx, w, h);
-  drawTitle(ctx, input.title, w);
+  drawFrame(ctx, w, h);
+  drawHeader(ctx, input.title, w);
   ctx.fillStyle = '#e8dcc2';
-  ctx.font = '24px monospace';
+  ctx.font = '22px "IBM Plex Mono", monospace';
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  const data = (input.data ?? {}) as Record<string, unknown>;
 
   switch (input.kind) {
     case 'morse': {
       const entries = Object.entries(MORSE);
       entries.forEach(([letter, code], i) => {
-        const col = i % 2;
-        const row = Math.floor(i / 2);
-        const x = 36 + col * 460;
-        const y = 100 + row * 42;
-        ctx.fillText(`${letter}  ${code}`, x, y);
-      });
-      break;
-    }
-    case 'brute26': {
-      const rows = (input.data as string[] | undefined) ?? [];
-      rows.forEach((row, i) => {
-        const col = i % 2;
-        const r = Math.floor(i / 2);
-        ctx.fillText(`${String(i).padStart(2, ' ')}  ${row}`, 36 + col * 460, 100 + r * 38);
-      });
-      break;
-    }
-    case 'frequency': {
-      // 由密文算頻率畫柱狀圖（右側對照英文標準頻率）。
-      const freq = letterFreq(input.ciphertext ?? '');
-      const letters = Object.keys(freq).sort((a, b) => freq[b] - freq[a]);
-      const max = Math.max(0.01, ...Object.values(freq));
-      letters.forEach((letter, i) => {
-        const barH = (freq[letter] / max) * 180;
-        const x = 50 + i * 36;
+        const col = Math.floor(i / 9);
+        const row = i % 9;
+        const x = 44 + col * 315;
+        const y = 112 + row * 52;
         ctx.fillStyle = '#d9a441';
-        ctx.fillRect(x, 300 - barH, 22, barH);
+        ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+        ctx.fillText(letter, x, y);
         ctx.fillStyle = '#e8dcc2';
-        ctx.font = '18px monospace';
-        ctx.fillText(letter, x, 330);
+        ctx.font = '24px "IBM Plex Mono", monospace';
+        ctx.fillText(code, x + 46, y);
       });
-      ctx.font = '20px "Noto Sans TC", monospace';
-      ctx.fillText('最高頻字母先對應 E', 36, 390);
+      ctx.fillStyle = 'rgba(232,220,194,0.65)';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText('提示：短音為點 (.)，長音為劃 (-)，開啟工作台 [Tab] 可聆聽發聲', 44, h - 40);
       break;
     }
-    case 'shiftWheel': {
-      ctx.fillText('位移依位置遞增：+1, +2, +3 …', 36, 110);
-      ctx.fillText('逐格把字母往回減對應的步數。', 36, 150);
-      for (let s = 0; s < 26; s += 1) {
-        ctx.fillText(`${s}`, 36 + (s % 7) * 130, 210 + Math.floor(s / 7) * 44);
-      }
-      break;
-    }
-    case 'substitution':
-    case 'commonWords':
-    case 'bigram':
-    case 'keywordTable': {
-      const map = (input.data as { map?: Record<string, string>; keyword?: string } | undefined)?.map;
-      if (map) {
-        const entries = Object.entries(map);
-        entries.forEach(([plain, cipher], i) => {
-          const col = i % 2;
-          const row = Math.floor(i / 2);
-          ctx.fillText(`${plain} → ${cipher}`, 36 + col * 460, 100 + row * 38);
-        });
-      } else if (input.kind === 'commonWords') {
-        COMMON_WORDS.forEach((word, i) => ctx.fillText(word, 36 + (i % 2) * 220, 110 + Math.floor(i / 2) * 42));
-      } else if (input.kind === 'bigram') {
-        COMMON_BIGRAMS.forEach((bg, i) => ctx.fillText(bg, 36 + (i % 2) * 220, 110 + Math.floor(i / 2) * 42));
-      }
-      break;
-    }
-    default:
-      ctx.fillText('（本關無工具牆）', 36, 110);
-  }
-}
 
-function letterFreq(text: string): Record<string, number> {
-  const counts: Record<string, number> = {};
-  let total = 0;
-  for (const ch of text.toUpperCase()) {
-    if (/[A-Z]/.test(ch)) {
-      counts[ch] = (counts[ch] ?? 0) + 1;
-      total += 1;
+    case 'brute26': {
+      const rows = (Array.isArray(input.data) ? input.data : []) as string[];
+      rows.forEach((row, i) => {
+        const col = i < 13 ? 0 : 1;
+        const r = i % 13;
+        const x = 44 + col * 475;
+        const y = 104 + r * 39;
+        ctx.fillStyle = 'rgba(217,164,65,0.85)';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(`-${String(i).padStart(2, '0')}`, x, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '22px "IBM Plex Mono", monospace';
+        ctx.fillText(row.slice(0, 26), x + 64, y);
+      });
+      break;
     }
+
+    case 'frequency': {
+      const freq = letterFrequency(input.ciphertext ?? '');
+      const sorted = Object.keys(freq)
+        .filter((l) => freq[l] > 0)
+        .sort((a, b) => freq[b] - freq[a])
+        .slice(0, 14);
+      const max = Math.max(0.01, ...sorted.map((l) => freq[l]));
+
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('密文前 14 高頻字母（金色） vs 英文標準頻率參考', 40, 108);
+
+      sorted.forEach((letter, i) => {
+        const barH = (freq[letter] / max) * 200;
+        const x = 48 + i * 64;
+        ctx.fillStyle = i === 0 ? '#f0c05a' : '#c89238';
+        ctx.fillRect(x, 345 - barH, 34, barH);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(letter, x + 9, 370);
+        ctx.fillStyle = 'rgba(232,220,194,0.7)';
+        ctx.font = '14px "IBM Plex Mono", monospace';
+        ctx.fillText(`${Math.round(freq[letter] * 100)}%`, x + 2, 332 - barH);
+      });
+
+      // 標準英文高頻對照條
+      const stdTop = ['E', 'T', 'A', 'O', 'I', 'N', 'S', 'H', 'R', 'D'];
+      ctx.fillStyle = 'rgba(217,164,65,0.9)';
+      ctx.font = 'bold 20px "Noto Sans TC", sans-serif';
+      ctx.fillText('標準英文高頻順序：', 40, 425);
+      stdTop.forEach((ch, i) => {
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.fillText(`${ch} ${ENGLISH_FREQUENCY[ch].toFixed(1)}%`, 40 + (i % 5) * 185, 464 + Math.floor(i / 5) * 34);
+      });
+
+      const partial = data.partial as [string, string][] | undefined;
+      if (partial && partial.length > 0) {
+        ctx.fillStyle = '#d9a441';
+        ctx.font = '18px "Noto Sans TC", monospace';
+        ctx.fillText(
+          `已知殘片（明→密）：${partial.map(([p, c]) => `${p}→${c}`).join('  ')}`,
+          40,
+          h - 42,
+        );
+      }
+      break;
+    }
+
+    case 'shiftWheel': {
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '24px "Noto Sans TC", sans-serif';
+      ctx.fillText('漸進位移規則：第 N 個字母向前退 N 格（1→-1, 2→-2, 3→-3…）', 40, 120);
+      ctx.fillStyle = '#d9a441';
+      ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const x = 44 + col * 72;
+        const y = 200 + row * 120;
+        ctx.fillStyle = '#d9a441';
+        ctx.fillText(ALPHABET[i], x, y);
+        ctx.fillStyle = 'rgba(232,220,194,0.75)';
+        ctx.font = '18px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i + 1).padStart(2, '0'), x - 2, y + 32);
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+      }
+      ctx.fillStyle = 'rgba(232,220,194,0.75)';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('例：密文第 3 字為 D(4)，退 3 格為 A(1)。', 40, h - 60);
+      break;
+    }
+
+    case 'substitution': {
+      const partial = data.partial as [string, string][] | undefined;
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('蠟封已知明密對應（明文 → 密文）：', 40, 114);
+      if (partial && partial.length > 0) {
+        partial.forEach(([plain, cipher], i) => {
+          const col = i % 4;
+          const row = Math.floor(i / 4);
+          const x = 48 + col * 235;
+          const y = 175 + row * 72;
+          ctx.fillStyle = 'rgba(217,164,65,0.14)';
+          ctx.fillRect(x - 10, y - 24, 195, 48);
+          ctx.strokeStyle = 'rgba(217,164,65,0.5)';
+          ctx.strokeRect(x - 10, y - 24, 195, 48);
+          ctx.fillStyle = '#e8dcc2';
+          ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+          ctx.fillText(`${plain}  →  ${cipher}`, x + 22, y + 1);
+        });
+      }
+      ctx.fillStyle = 'rgba(232,220,194,0.75)';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('解密時請由右側密文字母反查左側明文字母。按 [Tab] 可開啟連動替換工作台。', 40, h - 55);
+      break;
+    }
+
+    case 'commonWords': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('英文高頻短詞木牌（優先從 3 字母詞 THE / AND 突破）：', 40, 114);
+      COMMON_WORDS.forEach((word, i) => {
+        const col = i % 5;
+        const row = Math.floor(i / 5);
+        const x = 48 + col * 185;
+        const y = 175 + row * 68;
+        ctx.fillStyle = 'rgba(217,164,65,0.12)';
+        ctx.fillRect(x - 8, y - 22, 155, 44);
+        ctx.fillStyle = '#f0e2c6';
+        ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+        ctx.fillText(word, x + 28, y + 1);
+      });
+      const partial = data.partial as [string, string][] | undefined;
+      if (partial && partial.length > 0) {
+        ctx.fillStyle = '#d9a441';
+        ctx.font = '22px "Noto Sans TC", sans-serif';
+        ctx.fillText('殘存字母線索（明文 → 密文）：', 40, 355);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(partial.map(([p, c]) => `${p}→${c}`).join('    '), 40, 405);
+      }
+      break;
+    }
+
+    case 'bigram': {
+      const topBigrams = bigramFrequency(input.ciphertext ?? '', 8);
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('密文高頻雙字母排行', 44, 114);
+      ctx.fillText('英文標準雙字母排行', 520, 114);
+
+      topBigrams.forEach(([bg, count], i) => {
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(`${i + 1}. ${bg}`, 48, 162 + i * 42);
+        ctx.fillStyle = 'rgba(232,220,194,0.8)';
+        ctx.fillText(`× ${count}`, 170, 162 + i * 42);
+      });
+
+      COMMON_BIGRAMS.slice(0, 8).forEach((bg, i) => {
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(`${i + 1}. ${bg}`, 524, 162 + i * 42);
+      });
+
+      const partial = data.partial as [string, string][] | undefined;
+      if (partial && partial.length > 0) {
+        ctx.fillStyle = '#d9a441';
+        ctx.font = '20px "Noto Sans TC", monospace';
+        ctx.fillText(`已知字母（明→密）：${partial.map(([p, c]) => `${p}→${c}`).join('   ')}`, 44, h - 48);
+      }
+      break;
+    }
+
+    case 'keywordTable': {
+      const keyword = String(data.keyword ?? 'CIPHER');
+      const map = keywordTable(keyword);
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`關鍵字建表法：將 ${keyword} 置首，後接剩餘字母`, 40, 114);
+
+      const drawRow = (start: number, end: number, yBase: number) => {
+        ctx.fillStyle = 'rgba(217,164,65,0.85)';
+        ctx.font = '18px "Noto Sans TC", sans-serif';
+        ctx.fillText('明文', 40, yBase);
+        ctx.fillText('密文', 40, yBase + 46);
+        for (let i = start; i < end; i += 1) {
+          const x = 112 + (i - start) * 66;
+          const plain = ALPHABET[i];
+          const cipher = map[plain];
+          ctx.fillStyle = '#e8dcc2';
+          ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+          ctx.fillText(plain, x, yBase);
+          ctx.fillStyle = i < keyword.length ? '#f0c05a' : '#9ec5e8';
+          ctx.fillText(cipher, x, yBase + 46);
+        }
+      };
+      drawRow(0, 13, 195);
+      drawRow(13, 26, 345);
+
+      ctx.fillStyle = 'rgba(232,220,194,0.72)';
+      ctx.font = '19px "Noto Sans TC", sans-serif';
+      ctx.fillText('解密方式：在下排「密文」找到字母，讀取正上方「明文」。', 40, h - 55);
+      break;
+    }
+
+    case 'atbash': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('Atbash 鏡像對照（上下互為鏡像）', 40, 120);
+      for (let i = 0; i < 13; i += 1) {
+        const x = 52 + i * 72;
+        ctx.fillStyle = '#f0e2c6';
+        ctx.font = 'bold 30px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], x, 220);
+        ctx.fillStyle = '#d9a441';
+        ctx.font = '22px "IBM Plex Mono", monospace';
+        ctx.fillText('↕', x + 4, 275);
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 30px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[25 - i], x, 330);
+      }
+      ctx.fillStyle = 'rgba(232,220,194,0.75)';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('A↔Z, B↔Y, C↔X ... 加密與解密操作完全對稱。', 40, h - 65);
+      break;
+    }
+
+    case 'railFence': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('2 軌柵欄換位（Rail Fence）解密步驟：', 40, 120);
+      const steps = [
+        '1. 計算密文總長度 N（例如 N = 9）。',
+        '2. 上軌取前 ceil(N / 2) 個字元（前 5 字）。',
+        '3. 下軌取剩餘 floor(N / 2) 個字元（後 4 字）。',
+        '4. 上下軌逐字交錯合併：上1 → 下1 → 上2 → 下2 → ...',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      steps.forEach((s, i) => ctx.fillText(s, 48, 190 + i * 54));
+
+      // 鋸齒示意圖
+      ctx.strokeStyle = '#d9a441';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = 0; i < 9; i += 1) {
+        const x = 110 + i * 95;
+        const y = i % 2 === 0 ? 445 : 535;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      for (let i = 0; i < 9; i += 1) {
+        const x = 110 + i * 95;
+        const y = i % 2 === 0 ? 445 : 535;
+        ctx.fillStyle = '#12161d';
+        ctx.beginPath();
+        ctx.arc(x, y, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f0e2c6';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(i + 1), x, y + 1);
+      }
+      ctx.textAlign = 'left';
+      break;
+    }
+
+    case 'polybius': {
+      const grid = FIVE_BY_FIVE_IJ_GRID;
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('5×5 波利比奧斯棋盤（I 與 J 共用 24）', 40, 114);
+      const startX = 240;
+      const startY = 170;
+      const cell = 78;
+      for (let c = 0; c < 5; c += 1) {
+        ctx.fillStyle = '#d9a441';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(String(c + 1), startX + c * cell + 30, startY - 18);
+      }
+      for (let r = 0; r < 5; r += 1) {
+        ctx.fillStyle = '#d9a441';
+        ctx.fillText(String(r + 1), startX - 42, startY + r * cell + 42);
+        for (let c = 0; c < 5; c += 1) {
+          const x = startX + c * cell;
+          const y = startY + r * cell;
+          ctx.fillStyle = 'rgba(217,164,65,0.1)';
+          ctx.fillRect(x, y, cell - 6, cell - 6);
+          ctx.strokeStyle = 'rgba(217,164,65,0.5)';
+          ctx.strokeRect(x, y, cell - 6, cell - 6);
+          const ch = grid[r * 5 + c];
+          ctx.fillStyle = '#f0e2c6';
+          ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+          ctx.fillText(ch === 'I' ? 'I/J' : ch, x + (ch === 'I' ? 14 : 26), y + 38);
+        }
+      }
+      break;
+    }
+
+    case 'vigenere': {
+      const key = String(data.key ?? 'KEY');
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`維吉尼亞多表解密（當前密鑰：${key}）`, 40, 116);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '21px "Noto Sans TC", sans-serif';
+      ctx.fillText('將密鑰重複對齊密文，明文 = (密文字母值 - 密鑰字母值) mod 26：', 40, 162);
+
+      // 顯示密鑰各字母位移值
+      key.split('').forEach((kch, i) => {
+        const shift = ALPHABET.indexOf(kch);
+        const x = 48 + i * 180;
+        ctx.fillStyle = 'rgba(217,164,65,0.16)';
+        ctx.fillRect(x, 200, 155, 64);
+        ctx.strokeStyle = 'rgba(217,164,65,0.55)';
+        ctx.strokeRect(x, 200, 155, 64);
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 26px "IBM Plex Mono", monospace';
+        ctx.fillText(`${kch} = -${shift}`, x + 22, 232);
+      });
+
+      // 字母索引表 A=0..Z=25
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const x = 48 + col * 72;
+        const y = 335 + row * 100;
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], x, y);
+        ctx.fillStyle = 'rgba(158,197,232,0.85)';
+        ctx.font = '18px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i).padStart(2, '0'), x - 2, y + 30);
+      }
+      break;
+    }
+
+    case 'rotor': {
+      const r1 = Number(data.r1 ?? 2);
+      const r2 = Number(data.r2 ?? 1);
+      const step1 = Number(data.step1 ?? 1);
+      const step2 = Number(data.step2 ?? 2);
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('恩尼格瑪雙轉輪步進總位移對照表', 40, 116);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText(`初始 R1=${r1}（每字 +${step1}），R2=${r2}（每雙字 +${step2}），總位移 = R1 + R2`, 40, 158);
+
+      for (let pos = 0; pos < 6; pos += 1) {
+        const v1 = r1 + pos * step1;
+        const v2 = r2 + Math.floor(pos / 2) * step2;
+        const total = v1 + v2;
+        const y = 215 + pos * 56;
+        ctx.fillStyle = 'rgba(217,164,65,0.12)';
+        ctx.fillRect(44, y - 22, w - 88, 44);
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+        ctx.fillText(`第 ${pos + 1} 字`, 64, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.fillText(`R1 = ${v1}    R2 = ${v2}    →    總位移 -${total}`, 220, y);
+      }
+      ctx.fillStyle = 'rgba(158,197,232,0.85)';
+      ctx.font = '19px "Noto Sans TC", sans-serif';
+      ctx.fillText('提示：將對應位置的密文字母往前退「總位移」格，或於工作台[Tab]使用轉輪解算器。', 44, h - 42);
+      break;
+    }
+
+    case 'a1z26': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('A1Z26 黃金序號對照（A = 1 …… Z = 26）', 40, 114);
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const x = 48 + col * 72;
+        const y = 200 + row * 130;
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 28px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], x, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '20px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i + 1).padStart(2, '0'), x - 2, y + 38);
+      }
+      break;
+    }
+
+    case 'baconian': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('培根五位元雙態碼（A = 0, B = 1，每 5 字一組）', 40, 112);
+      for (let i = 0; i < 26; i += 1) {
+        const col = Math.floor(i / 9);
+        const row = i % 9;
+        const x = 44 + col * 318;
+        const y = 152 + row * 48;
+        let bits = '';
+        for (let b = 4; b >= 0; b -= 1) bits += ((i >> b) & 1) === 1 ? 'B' : 'A';
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], x, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '22px "IBM Plex Mono", monospace';
+        ctx.fillText(bits, x + 44, y);
+      }
+      break;
+    }
+
+    case 'affine': {
+      const a = Number(data.a ?? 5);
+      const b = Number(data.b ?? 8);
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`仿射密碼算術公式：E(x) = (${a}x + ${b}) mod 26`, 40, 120);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '21px "Noto Sans TC", sans-serif';
+      ctx.fillText('解密公式：D(y) = 21 × (y - 8) mod 26（因為 5 × 21 = 105 ≡ 1 mod 26）', 40, 168);
+      for (let i = 0; i < 26; i += 1) {
+        const col = i % 13;
+        const row = Math.floor(i / 13);
+        const x = 48 + col * 72;
+        const y = 260 + row * 120;
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.fillText(ALPHABET[i], x, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '18px "IBM Plex Mono", monospace';
+        ctx.fillText(String(i).padStart(2, '0'), x - 2, y + 32);
+      }
+      ctx.fillStyle = '#f0c05a';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('提示：按 [Tab] 開啟工作台「現代／算術」分頁可直接輸入 a, b 驗證。', 40, h - 46);
+      break;
+    }
+
+    case 'xor': {
+      const keyHex = String(data.keyHex ?? '0x20');
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`Hex XOR 位元對照表（Key = ${keyHex}）`, 40, 118);
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('大寫英文字母 ASCII 為 0x41(A) ～ 0x5A(Z)，與 0x20 做 XOR 剛好變為 0x61 ～ 0x7A：', 40, 162);
+      for (let i = 0; i < 26; i += 1) {
+        const col = Math.floor(i / 7);
+        const row = i % 7;
+        const x = 44 + col * 235;
+        const y = 218 + row * 50;
+        const hex = ((65 + i) ^ 0x20).toString(16).toUpperCase().padStart(2, '0');
+        ctx.fillStyle = '#f0c05a';
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+        ctx.fillText(`${hex} → ${ALPHABET[i]}`, x, y);
+      }
+      break;
+    }
+
+    case 'composite': {
+      const steps = (data.steps as string[] | undefined) ?? [];
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '24px "Noto Sans TC", sans-serif';
+      ctx.fillText('雙層複合鎖逆向拆解流程（由外而內剝除）：', 40, 128);
+      steps.forEach((step, idx) => {
+        const y = 210 + idx * 110;
+        ctx.fillStyle = 'rgba(217,164,65,0.14)';
+        ctx.fillRect(48, y - 34, w - 96, 72);
+        ctx.strokeStyle = 'rgba(217,164,65,0.55)';
+        ctx.strokeRect(48, y - 34, w - 96, 72);
+        ctx.fillStyle = '#f5ead6';
+        ctx.font = 'bold 26px "Noto Sans TC", monospace';
+        ctx.fillText(step, 76, y + 2);
+      });
+      ctx.fillStyle = 'rgba(158,197,232,0.85)';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText('提示：先在工作台[Tab]完成第 1 步，記下中間結果後再執行第 2 步。', 48, h - 55);
+      break;
+    }
+
+    case 'columnar': {
+      const rawKey = String(data.key ?? data.keyword ?? 'STAR')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '') || 'STAR';
+      const cols = rawKey.length;
+      const indexed = rawKey.split('').map((ch, idx) => ({ ch, idx }));
+      const sorted = [...indexed].sort((a, b) => (a.ch === b.ch ? a.idx - b.idx : a.ch.localeCompare(b.ch)));
+      const ranks = new Array<number>(cols);
+      sorted.forEach((item, rank) => {
+        ranks[item.idx] = rank + 1;
+      });
+
+      const cleanCipher = (input.ciphertext ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const totalLen = cleanCipher.length;
+      const baseRows = totalLen > 0 ? Math.floor(totalLen / cols) : 3;
+      const extraCols = totalLen > 0 ? totalLen % cols : 0;
+
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`欄位換位（Columnar Transposition）｜密鑰：${rawKey}（共 ${cols} 欄）`, 40, 114);
+
+      const cardW = Math.min(150, Math.floor((w - 120) / cols) - 14);
+      const totalBarW = cols * cardW + (cols - 1) * 14;
+      const startX = Math.max(48, Math.floor((w - totalBarW) / 2));
+
+      for (let c = 0; c < cols; c += 1) {
+        const x = startX + c * (cardW + 14);
+        const colRows = baseRows + (c < extraCols ? 1 : 0);
+
+        // 密鑰欄首盒
+        ctx.fillStyle = 'rgba(217,164,65,0.18)';
+        ctx.fillRect(x, 152, cardW, 74);
+        ctx.strokeStyle = 'rgba(240,192,90,0.72)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, 152, cardW, 74);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#f5e8cc';
+        ctx.font = 'bold 30px "IBM Plex Mono", monospace';
+        ctx.fillText(rawKey[c], x + cardW / 2, 178);
+
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 18px "IBM Plex Mono", monospace';
+        ctx.fillText(`順序 #${ranks[c]}`, x + cardW / 2, 208);
+
+        // 欄位列數示意格
+        const previewRows = Math.min(3, Math.max(2, colRows));
+        for (let r = 0; r < previewRows; r += 1) {
+          const ry = 238 + r * 42;
+          ctx.fillStyle = 'rgba(130,185,255,0.08)';
+          ctx.fillRect(x, ry, cardW, 34);
+          ctx.strokeStyle = 'rgba(158,197,232,0.32)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, ry, cardW, 34);
+          ctx.fillStyle = 'rgba(232,220,194,0.65)';
+          ctx.font = '16px "IBM Plex Mono", monospace';
+          ctx.fillText(`R${r + 1}`, x + cardW / 2, ry + 18);
+        }
+
+        if (totalLen > 0) {
+          ctx.fillStyle = '#f0c05a';
+          ctx.font = '16px "Noto Sans TC", monospace';
+          ctx.fillText(`${colRows} 字`, x + cardW / 2, 248 + previewRows * 42 + 12);
+        }
+      }
+      ctx.textAlign = 'left';
+
+      const steps = [
+        `1. 依密鑰字母順序 #1 → #${cols} 決定各欄切分次序。`,
+        totalLen > 0
+          ? `2. 密文共 ${totalLen} 字：前 ${extraCols || cols} 欄每欄 ${extraCols ? baseRows + 1 : baseRows} 字，其餘每欄 ${baseRows} 字，依順序回填各欄。`
+          : '2. 將密文依欄順序由上而下回填各直欄，最後由左至右逐橫列讀出明文。',
+        '3. 按 [Tab] 開啟工作台即可輸入密鑰直接還原欄位換位矩陣。',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      steps.forEach((line, idx) => ctx.fillText(line, 44, 448 + idx * 46));
+      break;
+    }
+
+    case 'tapcode': {
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText('5×5 敲擊碼方陣（Tap Code · C 與 K 共用第 1 列第 3 欄）', 40, 114);
+
+      const startX = 122;
+      const startY = 186;
+      const cell = 72;
+
+      // 頂部欄號與點數提示
+      for (let c = 0; c < 5; c += 1) {
+        const cx = startX + c * cell + (cell - 6) / 2;
+        ctx.fillStyle = '#d9a441';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(c + 1), cx, startY - 34);
+        for (let d = 0; d <= c; d += 1) {
+          ctx.fillStyle = '#9ec5e8';
+          ctx.beginPath();
+          ctx.arc(cx + (d - c / 2) * 9, startY - 14, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 左側列號與點數提示 + 5×5 方格
+      for (let r = 0; r < 5; r += 1) {
+        const cy = startY + r * cell + (cell - 6) / 2;
+        ctx.fillStyle = '#d9a441';
+        ctx.font = 'bold 20px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(String(r + 1), startX - 48, cy);
+        for (let d = 0; d <= r; d += 1) {
+          ctx.fillStyle = '#9ec5e8';
+          ctx.beginPath();
+          ctx.arc(startX - 40 + d * 7.5, cy, 2.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        for (let c = 0; c < 5; c += 1) {
+          const x = startX + c * cell;
+          const y = startY + r * cell;
+          const ch = TAP_CODE_GRID[r * 5 + c];
+          const isCK = ch === 'C';
+          ctx.fillStyle = isCK ? 'rgba(217,164,65,0.22)' : 'rgba(130,185,255,0.09)';
+          ctx.fillRect(x, y, cell - 6, cell - 6);
+          ctx.strokeStyle = isCK ? 'rgba(240,192,90,0.75)' : 'rgba(158,197,232,0.45)';
+          ctx.lineWidth = isCK ? 1.8 : 1.2;
+          ctx.strokeRect(x, y, cell - 6, cell - 6);
+
+          ctx.fillStyle = isCK ? '#f5d27a' : '#f0e6d2';
+          ctx.font = isCK ? 'bold 20px "IBM Plex Mono", monospace' : 'bold 25px "IBM Plex Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(isCK ? 'C/K' : ch, x + (cell - 6) / 2, y + (cell - 6) / 2 + 1);
+        }
+      }
+      ctx.textAlign = 'left';
+
+      // 右側敲擊範例與規則卡
+      const panelX = 532;
+      ctx.fillStyle = 'rgba(217,164,65,0.09)';
+      ctx.fillRect(panelX, 156, 444, 386);
+      ctx.strokeStyle = 'rgba(217,164,65,0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(panelX, 156, 444, 386);
+
+      ctx.fillStyle = '#f0c05a';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText('敲擊讀碼規則', panelX + 24, 196);
+
+      const notes = [
+        '• 每組字母由兩段敲擊組成：',
+        '  第一段 = 橫列（Row 1–5）',
+        '  第二段 = 直欄（Col 1–5）',
+        '• 範例解讀：',
+        '  . ...   → (1, 3) = C / K',
+        '  .... .... → (4, 4) = T',
+        '  . .     → (1, 1) = A',
+        '• 開啟工作台 [Tab] 可一鍵轉譯。',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '20px "Noto Sans TC", "IBM Plex Mono", sans-serif';
+      notes.forEach((line, idx) => ctx.fillText(line, panelX + 24, 244 + idx * 36));
+      break;
+    }
+
+    case 'playfair': {
+      const keyword = String(data.key ?? data.keyword ?? 'ASTRO');
+      const { grid, keyLen } = buildFiveByFiveSquare(keyword);
+
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`普萊費爾雙字母方陣（Playfair · 密鑰：${keyword.toUpperCase()}，I/J 共用）`, 40, 114);
+
+      drawFiveByFiveGrid(ctx, grid, keyLen, 94, 184, 70, 'I');
+
+      // 右側解密三規則卡片
+      const px = 496;
+      ctx.fillStyle = 'rgba(130,185,255,0.08)';
+      ctx.fillRect(px, 152, 480, 396);
+      ctx.strokeStyle = 'rgba(158,197,232,0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, 152, 480, 396);
+
+      ctx.fillStyle = '#f0c05a';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText('密文每 2 字母一組，依序逆向解密：', px + 22, 194);
+
+      const rules: [string, string][] = [
+        ['1. 同橫列（Same Row）', '兩字母各自向左移 1 格（最左折返最右）'],
+        ['2. 同直欄（Same Col）', '兩字母各自向上移 1 格（最上折返最下）'],
+        ['3. 構成矩形（Rectangle）', '保持原本橫列，互換彼此的直欄座標'],
+      ];
+      rules.forEach(([head, desc], idx) => {
+        const y = 248 + idx * 82;
+        ctx.fillStyle = '#9ec5e8';
+        ctx.font = 'bold 20px "Noto Sans TC", sans-serif';
+        ctx.fillText(head, px + 24, y);
+        ctx.fillStyle = '#e8dcc2';
+        ctx.font = '19px "Noto Sans TC", sans-serif';
+        ctx.fillText(desc, px + 24, y + 32);
+      });
+
+      ctx.fillStyle = 'rgba(240,192,90,0.9)';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText('註：解密後可移除末尾或雙字間的填充字元 X。', px + 24, 514);
+      break;
+    }
+
+    case 'bifid': {
+      const keyword = String(data.key ?? data.keyword ?? '');
+      const { grid, keyLen } = buildFiveByFiveSquare(keyword);
+
+      ctx.fillStyle = '#d9a441';
+      ctx.font = '22px "Noto Sans TC", sans-serif';
+      ctx.fillText(
+        keyword
+          ? `比菲德分層座標方陣（Bifid · 密鑰：${keyword.toUpperCase()}，I/J 共用）`
+          : '比菲德分層座標方陣（Bifid · 標準 5×5 棋盤，I/J 共用）',
+        40,
+        114,
+      );
+
+      drawFiveByFiveGrid(ctx, grid, keyLen, 94, 184, 70, 'I');
+
+      // 右側逆向分層四步驟卡片
+      const px = 496;
+      ctx.fillStyle = 'rgba(130,185,255,0.08)';
+      ctx.fillRect(px, 152, 480, 396);
+      ctx.strokeStyle = 'rgba(158,197,232,0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px, 152, 480, 396);
+
+      ctx.fillStyle = '#f0c05a';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText('比菲德逆向分層解密步驟（設密文長 N）：', px + 22, 194);
+
+      const steps = [
+        '1. 查方陣：將每個密文字母轉為 (列, 欄) 座標。',
+        '2. 串成數列：依序排成總長 2N 的單行數字列。',
+        '3. 對半切分：前 N 碼為「列序 R」，後 N 碼為「欄序 C」。',
+        '4. 逐對反查：依 (R1,C1), (R2,C2)... 查回明文！',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '19px "Noto Sans TC", sans-serif';
+      steps.forEach((s, idx) => ctx.fillText(s, px + 22, 248 + idx * 48));
+
+      // 視覺流程條
+      const boxes = ['密文 N 字', '2N 數列', '拆 R / C', '還原明文'];
+      boxes.forEach((label, idx) => {
+        const bx = px + 22 + idx * 112;
+        const by = 456;
+        ctx.fillStyle = idx === 3 ? 'rgba(217,164,65,0.22)' : 'rgba(217,164,65,0.12)';
+        ctx.fillRect(bx, by, 96, 44);
+        ctx.strokeStyle = 'rgba(217,164,65,0.58)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(bx, by, 96, 44);
+        ctx.fillStyle = '#f5ead6';
+        ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, bx + 48, by + 23);
+        if (idx < boxes.length - 1) {
+          ctx.fillStyle = '#d9a441';
+          ctx.fillText('→', bx + 104, by + 23);
+        }
+      });
+      ctx.textAlign = 'left';
+      break;
+    }
+
+    default:
+      ctx.fillText('（本關無專用工具牆）', 40, 120);
   }
-  const freq: Record<string, number> = {};
-  for (let i = 65; i <= 90; i += 1) {
-    const l = String.fromCharCode(i);
-    freq[l] = total > 0 ? (counts[l] ?? 0) / total : 0;
-  }
-  return freq;
 }
