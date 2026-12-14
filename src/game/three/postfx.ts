@@ -43,6 +43,11 @@ export class PostFX {
     this.bloom.setSize(width, height);
   }
 
+  setBloom(strength: number, threshold: number): void {
+    this.bloom.strength = strength;
+    this.bloom.threshold = threshold;
+  }
+
   setPixelRatio(ratio: number): void {
     this.composer.setPixelRatio(ratio);
   }

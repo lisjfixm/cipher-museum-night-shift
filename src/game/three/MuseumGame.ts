@@ -4,6 +4,14 @@ import { normalize } from '../crypto/cipher';
 import { drawToolWall } from '../data/toolData';
 import { sfx } from '../audio/sfx';
 import { PostFX, applyStudioEnvironment } from './postfx';
+import { buildLobbyAtmosphere, type LobbyAtmosphere } from './lobbyAtmosphere';
+import {
+  DEFAULT_ATMOSPHERE,
+  buildBoothArchitecture,
+  buildHallArchitecture,
+  chapterAtmosphere,
+  type ChapterArch,
+} from './chapterArchitecture';
 import {
   disposeAllCachedTextures,
   getLetterTileTexture,
@@ -1864,7 +1872,8 @@ export class MuseumGame {
     this.hubEntering = false;
     this.hubNearKey = '';
     const group = this.roomGroup!;
-    this.scene.fog = new THREE.Fog(0x0b0e14, 26, 88);
+    this.scene.fog = new THREE.Fog(0x101727, 18, 74);
+    this.scene.environmentIntensity = 0.3;
 
     const specs = CHAPTERS.map((c) => ({
       index: c.index,
@@ -1896,6 +1905,10 @@ export class MuseumGame {
     const right = new THREE.PointLight(0xffd6a0, 2.4, 26, 1.3);
     right.position.set(9, HUB.wallH - 1.5, -12);
     group.add(center, left, right);
+    const atmosphere = buildLobbyAtmosphere(specs.map((sp) => sp.accent));
+    group.add(atmosphere.group);
+    this.roomTextures.push(...atmosphere.textures);
+    this.lobbyAtmosphere = atmosphere;
     this.addDustMotes(group, 26, HUB.wallH - 0.6, 0, -8);
 
     // 初始站位：大廳前方面向後牆；從展區返回時站在該章大門前、面向大廳
@@ -1964,6 +1977,7 @@ export class MuseumGame {
     const rig = this.hubRig;
     this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
     rig?.update(dt, elapsed);
+    this.lobbyAtmosphere?.update(elapsed, this.reducedMotion);
 
     if (rig && !this.overlayOpen && !this.hubEntering) {
       const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
@@ -2099,6 +2113,11 @@ export class MuseumGame {
     }
     for (const tex of this.roomTextures) tex.dispose();
     this.roomTextures = [];
+    this.lobbyAtmosphere = null;
+    this.chapterArchs = [];
+    this.scene.environmentIntensity = 0.42;
+    this.renderer.toneMappingExposure = DEFAULT_ATMOSPHERE.exposure;
+    this.postfx?.setBloom(DEFAULT_ATMOSPHERE.bloomStrength, DEFAULT_ATMOSPHERE.bloomThreshold);
     this.interactables = [];
     this.rooms = [];
     this.towerRig = null;
@@ -2167,7 +2186,10 @@ export class MuseumGame {
     const grandCenterX = corridorSpan / 2;
     const grandHallW = corridorSpan + BOOTH_W + 14;
 
-    this.scene.fog = new THREE.Fog(p.fog, 24, 96);
+    const atmos = chapterAtmosphere(this.chapter.index);
+    this.scene.fog = new THREE.Fog(p.fog, atmos.fogNear, atmos.fogFar);
+    this.renderer.toneMappingExposure = atmos.exposure;
+    this.postfx?.setBloom(atmos.bloomStrength, atmos.bloomThreshold);
 
     // ---- 1. 橫跨全部展間的中央下沉溫室展廳（開放式後拱廊＋玻璃天窗，直通夜色庭園與城市外景） ----
     const hallFloorMat = new THREE.MeshStandardMaterial({
@@ -2218,9 +2240,23 @@ export class MuseumGame {
     }
 
     // 中央星盤塔＋沿大展廳分布的典藏展品群，讓每一間展間後窗皆有壯闊景深
-    this.towerRig = buildAstrolabeTower(HALL_FLOOR, p.wall, p.accent);
-    this.towerRig.group.position.set(grandCenterX, 0, HALL_CENTER_Z);
-    group.add(this.towerRig.group);
+    if (this.chapter.index === 6) {
+      this.towerRig = buildAstrolabeTower(HALL_FLOOR, p.wall, p.accent);
+      this.towerRig.group.position.set(grandCenterX, 0, HALL_CENTER_Z);
+      group.add(this.towerRig.group);
+    }
+    const hallArch = buildHallArchitecture(this.chapter.index, {
+      centerX: grandCenterX,
+      floorY: HALL_FLOOR,
+      ceilY: WALL_H,
+      zNear: BOOTH_D / 2,
+      zFar: HALL_BACK,
+      accent: p.accent,
+      wall: p.wall,
+    });
+    group.add(hallArch.group);
+    this.roomTextures.push(...hallArch.textures);
+    this.chapterArchs.push(hallArch);
 
     const exhibitAnchors = count >= 5 ? [0, grandCenterX, corridorSpan] : [grandCenterX];
     for (const ax of exhibitAnchors) {
@@ -2440,6 +2476,12 @@ export class MuseumGame {
     boothCeil.rotation.x = Math.PI / 2;
     boothCeil.position.set(cx, WALL_H, 0);
     group.add(boothCeil);
+
+    const boothArch = buildBoothArchitecture(chapter.index, { accent: p.accent, wall: p.wall, light: p.light });
+    boothArch.group.position.x = cx;
+    group.add(boothArch.group);
+    this.roomTextures.push(...boothArch.textures);
+    this.chapterArchs.push(boothArch);
 
     const beamMat = stdMaterial(dim(p.wall, 0.55), 0.85, 0.12);
     for (const offset of [-1.8, 0, 1.8]) {
@@ -2993,6 +3035,8 @@ export class MuseumGame {
   }
 
   private postfx: PostFX | null = null;
+  private lobbyAtmosphere: LobbyAtmosphere | null = null;
+  private chapterArchs: ChapterArch[] = [];
   private disposeEnvironment: (() => void) | null = null;
   private bloomEnabled = true;
 
@@ -3362,6 +3406,7 @@ export class MuseumGame {
 
     this.towerRig?.update(dt, elapsed, this.hintActive);
     this.sceneryRig?.update(dt, elapsed);
+    for (const arch of this.chapterArchs) arch.update(elapsed, this.reducedMotion);
     this.animateDust(dt);
 
     if (!this.hintActive && this.status === 'idle' && this.idleTimer > 60) {
