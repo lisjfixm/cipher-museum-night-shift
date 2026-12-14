@@ -8,7 +8,8 @@ export type MachineKind =
   | 'vault'
   | 'observatory'
   | 'teletype'
-  | 'quantum';
+  | 'quantum'
+  | 'hologram';
 
 export type InputKind = 'text' | 'number' | 'toggle' | 'choice';
 
@@ -40,6 +41,9 @@ export type ToolWallKind =
   | 'hill'
   | 'nihilist'
   | 'rsa'
+  | 'grille'
+  | 'fourSquare'
+  | 'adfgx'
   | 'none';
 
 export type WallTheme =
@@ -52,7 +56,8 @@ export type WallTheme =
   | 'vaultGold'
   | 'observatoryBlue'
   | 'teletypeGreen'
-  | 'quantumViolet';
+  | 'quantumViolet'
+  | 'hologramCyan';
 
 export interface WallLine {
   /** 顯示文字；空白與標點保留作為排版。 */
@@ -146,11 +151,13 @@ export interface CodexEntry {
   unlockByLevel?: string;
 }
 
+export type AchievementCategory = 'chapter' | 'mastery' | 'explorer' | 'challenge';
+
 export interface AchievementDef {
   id: string;
   title: string;
   description: string;
-  category: 'chapter' | 'mastery' | 'explorer' | 'challenge';
+  category: AchievementCategory;
   icon: string;
 }
 
@@ -170,7 +177,10 @@ export type ChallengeAlgo =
   | 'bifid'
   | 'autokey'
   | 'baudot'
-  | 'nihilist';
+  | 'nihilist'
+  | 'grille'
+  | 'fourSquare'
+  | 'adfgx';
 
 export interface ChallengePuzzle {
   id: string;
@@ -183,3 +193,31 @@ export interface ChallengePuzzle {
   answer: string;
   hint: string;
 }
+
+export type WorkshopAlgo =
+  | 'caesar'
+  | 'atbash'
+  | 'vigenere'
+  | 'railFence'
+  | 'columnar'
+  | 'playfair'
+  | 'bifid'
+  | 'autokey'
+  | 'fourSquare'
+  | 'adfgx'
+  | 'grille'
+  | 'morse';
+
+export interface WorkshopPuzzleSpec {
+  id?: string;
+  title: string;
+  algo: WorkshopAlgo;
+  answer: string;
+  keyA?: string;
+  keyB?: string;
+  numParam?: number;
+  prompt: string;
+  hint?: string;
+  author?: string;
+}
+

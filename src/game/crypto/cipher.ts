@@ -917,6 +917,188 @@ export function toyRsaDecrypt(ciphertext: string, d = 7, n = 33): string {
   return out;
 }
 
+export type GrilleCoord = readonly [number, number];
+
+export const DEFAULT_GRILLE_HOLES: readonly [GrilleCoord, GrilleCoord] = [
+  [0, 0],
+  [1, 2],
+];
+
+/** 檢驗 3×3 格柵的 2 個孔洞經 4 次順時針旋轉 90° 是否完整無重複覆蓋全部 8 格非中心座標。 */
+export function isValidGrilleHoles(holes: readonly GrilleCoord[]): boolean {
+  if (holes.length !== 2) return false;
+  const seen = new Set<string>();
+  for (let step = 0; step < 4; step += 1) {
+    for (const [r0, c0] of holes) {
+      let r = r0;
+      let c = c0;
+      for (let k = 0; k < step; k += 1) {
+        const nr = c;
+        const nc = 2 - r;
+        r = nr;
+        c = nc;
+      }
+      if (r < 0 || r > 2 || c < 0 || c > 2 || (r === 1 && c === 1)) return false;
+      const key = `${r},${c}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+  }
+  return seen.size === 8;
+}
+
+/** 依順時針 90° 旋轉計算每一步（0° / 90° / 180° / 270°）按閱讀順序排序的兩個透孔座標。 */
+export function getGrilleRotationSteps(
+  holes: readonly GrilleCoord[] = DEFAULT_GRILLE_HOLES,
+): [GrilleCoord, GrilleCoord][] {
+  const safeHoles = isValidGrilleHoles(holes) ? holes : DEFAULT_GRILLE_HOLES;
+  const result: [GrilleCoord, GrilleCoord][] = [];
+  for (let step = 0; step < 4; step += 1) {
+    const rotated: GrilleCoord[] = safeHoles.map(([r0, c0]) => {
+      let r = r0;
+      let c = c0;
+      for (let k = 0; k < step; k += 1) {
+        const nr = c;
+        const nc = 2 - r;
+        r = nr;
+        c = nc;
+      }
+      return [r, c] as const;
+    });
+    rotated.sort((a, b) => a[0] * 3 + a[1] - (b[0] * 3 + b[1]));
+    result.push([rotated[0], rotated[1]]);
+  }
+  return result;
+}
+
+/**
+ * 卡丹 3×3 旋轉格柵加密（Cardan Turning Grille）：
+ * 中心格固定為軸心飾符 'X'，將 8 字元明文依 0°→90°→180°→270° 順時針四度讀取順序填入 3×3 網格，
+ * 最後按列輸出三組三字密文（例如 "ABC DXE FGH"）。
+ */
+export function grilleEncrypt(
+  plaintext: string,
+  holes: readonly GrilleCoord[] = DEFAULT_GRILLE_HOLES,
+): string {
+  const clean = plaintext.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const padded = (clean + 'XXXXXXXX').slice(0, 8);
+  const grid = [
+    ['X', 'X', 'X'],
+    ['X', 'X', 'X'],
+    ['X', 'X', 'X'],
+  ];
+  const steps = getGrilleRotationSteps(holes);
+  let idx = 0;
+  for (const pair of steps) {
+    for (const [r, c] of pair) {
+      grid[r][c] = padded[idx] ?? 'X';
+      idx += 1;
+    }
+  }
+  return grid.map((row) => row.join('')).join(' ');
+}
+
+/** 卡丹 3×3 旋轉格柵解密（與 grilleEncrypt 對 8 字母明文 100% 精準互逆）。 */
+export function grilleDecrypt(
+  ciphertext: string,
+  holes: readonly GrilleCoord[] = DEFAULT_GRILLE_HOLES,
+): string {
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length < 9) return clean;
+  const grid = [
+    clean.slice(0, 3).split(''),
+    clean.slice(3, 6).split(''),
+    clean.slice(6, 9).split(''),
+  ];
+  const steps = getGrilleRotationSteps(holes);
+  let out = '';
+  for (const pair of steps) {
+    for (const [r, c] of pair) {
+      out += grid[r]?.[c] ?? '';
+    }
+  }
+  return out;
+}
+
+/** 四方雙鑰 5×5 雙字母矩陣加密（Four-Square Cipher，I/J 共格）。 */
+export function fourSquareEncrypt(plaintext: string, key1: string, key2: string): string {
+  const q1 = POLYBIUS_GRID;
+  const q4 = POLYBIUS_GRID;
+  const q2 = buildPlayfairGrid(key1).join('');
+  const q3 = buildPlayfairGrid(key2).join('');
+
+  let clean = plaintext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  if (!clean) return '';
+  if (clean.length % 2 === 1) clean += 'X';
+
+  let out = '';
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const idx1 = q1.indexOf(clean[i]);
+    const idx2 = q4.indexOf(clean[i + 1]);
+    if (idx1 < 0 || idx2 < 0) continue;
+    const r1 = Math.floor(idx1 / 5);
+    const c1 = idx1 % 5;
+    const r2 = Math.floor(idx2 / 5);
+    const c2 = idx2 % 5;
+    out += q2[r1 * 5 + c2] + q3[r2 * 5 + c1];
+  }
+  return out;
+}
+
+/** 四方雙鑰 5×5 雙字母矩陣解密（與 fourSquareEncrypt 精準互逆）。 */
+export function fourSquareDecrypt(ciphertext: string, key1: string, key2: string): string {
+  const q1 = POLYBIUS_GRID;
+  const q4 = POLYBIUS_GRID;
+  const q2 = buildPlayfairGrid(key1).join('');
+  const q3 = buildPlayfairGrid(key2).join('');
+
+  const clean = ciphertext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  let out = '';
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const idx1 = q2.indexOf(clean[i]);
+    const idx2 = q3.indexOf(clean[i + 1]);
+    if (idx1 < 0 || idx2 < 0) continue;
+    const r1 = Math.floor(idx1 / 5);
+    const c2 = idx1 % 5;
+    const r2 = Math.floor(idx2 / 5);
+    const c1 = idx2 % 5;
+    out += q1[r1 * 5 + c1] + q4[r2 * 5 + c2];
+  }
+  return out;
+}
+
+const ADFGX_HEADERS = 'ADFGX';
+
+/** ADFGX 雙階分餾換位加密（5×5 ADFGX 方陣替換 → 欄式換位）。 */
+export function adfgxEncrypt(plaintext: string, polyKey: string, colKey: string): string {
+  const grid = buildPlayfairGrid(polyKey);
+  const clean = plaintext.toUpperCase().replace(/[^A-Z]/g, '').replace(/J/g, 'I');
+  if (!clean) return '';
+
+  let fractionated = '';
+  for (const ch of clean) {
+    const idx = grid.indexOf(ch);
+    if (idx < 0) continue;
+    fractionated += ADFGX_HEADERS[Math.floor(idx / 5)] + ADFGX_HEADERS[idx % 5];
+  }
+  return columnarEncrypt(fractionated, colKey || 'KEY');
+}
+
+/** ADFGX 雙階分餾換位解密（欄式還原 → 成對 ADFGX 座標查回 5×5 方陣）。 */
+export function adfgxDecrypt(ciphertext: string, polyKey: string, colKey: string): string {
+  const grid = buildPlayfairGrid(polyKey);
+  const restored = columnarDecrypt(ciphertext, colKey || 'KEY');
+  let out = '';
+  for (let i = 0; i + 1 < restored.length; i += 2) {
+    const r = ADFGX_HEADERS.indexOf(restored[i]);
+    const c = ADFGX_HEADERS.indexOf(restored[i + 1]);
+    if (r >= 0 && c >= 0) {
+      out += grid[r * 5 + c] ?? '';
+    }
+  }
+  return out;
+}
+
 /** 計算英文字母重合指數（Index of Coincidence；自然英文約 0.066，隨機均勻約 0.038）。 */
 export function indexOfCoincidence(text: string): number {
   const counts: Record<string, number> = {};
@@ -958,6 +1140,10 @@ export function analyzeCiphertext(text: string): {
     suggestion = '偵測為 5 位元二進位穿孔群組：符合鮑多電傳穿孔碼（Baudot 5-Bit）。';
   } else if (/^[AB\s]+$/i.test(trimmed) && lettersOnly.length >= 5 && lettersOnly.length % 5 === 0) {
     suggestion = '僅含 A/B 且為 5 的倍數：符合培根五位元雙態碼（Baconian Cipher）。';
+  } else if (/^[ADFGX\s]+$/i.test(trimmed) && lettersOnly.length >= 4 && lettersOnly.length % 2 === 0) {
+    suggestion = '僅含 A/D/F/G/X 且長度為偶數：極可能為德軍 ADFGX 雙階分餾換位密碼。';
+  } else if (/^[A-Z0-9]{3}\s+[A-Z0-9]X[A-Z0-9]\s+[A-Z0-9]{3}$/i.test(trimmed)) {
+    suggestion = '偵測為 3×3 九宮格排列且正中心為 X：符合卡丹旋轉格柵密碼（Cardan Grille）。';
   } else if (/^([0-9A-F]{2}\s*)+$/i.test(trimmed) && /[A-F]/i.test(trimmed)) {
     suggestion = '偵測為成對十六進位碼：符合 Hex XOR 位元加密。';
   } else if (/^[1-5]-[1-5](\s+[1-5]-[1-5])*$/.test(trimmed)) {
@@ -973,8 +1159,9 @@ export function analyzeCiphertext(text: string): {
   } else if (lettersOnly.length >= 25 && ic < 0.055) {
     suggestion = `重合指數 IC=${ic.toFixed(3)} 偏平坦，可能屬維吉尼亞、自動密鑰、轉輪步進或希爾矩陣密碼。`;
   } else if (lettersOnly.length >= 4 && lettersOnly.length % 2 === 0 && !trimmed.includes(' ')) {
-    suggestion = '偶數長度連續密文：可考量雙字母矩陣（Playfair / Hill 2×2）、比菲德二分或欄式換位。';
+    suggestion = '偶數長度連續密文：可考量四方雙鑰（Four-Square）、Playfair、Hill 2×2 或比菲德二分。';
   }
 
   return { length: trimmed.length, letterCount: lettersOnly.length, ic, topLetters, suggestion };
 }
+

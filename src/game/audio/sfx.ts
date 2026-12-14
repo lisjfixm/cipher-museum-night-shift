@@ -29,7 +29,7 @@ function normalizeChapter(chapterIndex?: number): number {
   if (chapterIndex === undefined || !Number.isFinite(chapterIndex)) return 1;
   const rounded = Math.round(chapterIndex);
   if (rounded < 1) return 1;
-  if (rounded > 8) return 8;
+  if (rounded > 9) return 9;
   return rounded;
 }
 
@@ -432,8 +432,7 @@ function buildChapterAmbient(ac: AudioContext, out: AudioNode, chapter: number):
       break;
     }
 
-    case 8:
-    default: {
+    case 8: {
       // 第八章：量子光學密室（高維晶格共振＋光子干涉弦音）
       toneBus.frequency.value = 920;
       const d1 = addDroneOsc(ac, toneBus, 146.83, 'sine', 0.018);
@@ -454,6 +453,29 @@ function buildChapterAmbient(ac: AudioContext, out: AudioNode, chapter: number):
           tone(f * 1.5, 0.9, 'sine', 0.004, 0.08, undefined, true);
         }
       }, 2200);
+      break;
+    }
+
+    case 9:
+    default: {
+      // 第九章：幻全息光學暗房（青藍莫列諧振低鳴＋光學快門輕微步進脈衝）
+      toneBus.frequency.value = 1040;
+      const d1 = addDroneOsc(ac, toneBus, 164.81, 'sine', 0.017);
+      const d2 = addDroneOsc(ac, toneBus, 246.94, 'sine', 0.013, 4);
+      const d3 = addDroneOsc(ac, toneBus, 329.63, 'sine', 0.01, -5);
+      addLfo(ac, d1.gain.gain, 0.05, 0.004);
+      addLfo(ac, d2.gain.gain, 0.09, 0.004);
+      addLfo(ac, d3.osc.frequency, 0.18, 0.8);
+
+      ambientTimer = window.setInterval(() => {
+        if (muted || ambientVolume <= 0.02 || !ctx || ctx.state !== 'running') return;
+        if (Math.random() < 0.45) {
+          const holoScale = [659.25, 783.99, 987.77, 1174.66, 1318.51];
+          const f = holoScale[Math.floor(Math.random() * holoScale.length)];
+          tone(f, 1.4, 'sine', 0.009, 0, f * 0.997, true);
+          noiseBurst(0.01, 0.008, 3400, 0.02, 'highpass', 1.2, 0.3, true);
+        }
+      }, 2300);
       break;
     }
   }
@@ -571,6 +593,15 @@ export const sfx = {
         tone(2640 + jitter * 1.3, 0.09, 'sine', 0.035, 0.01, 2520 + jitter * 0.5);
         tone(390 + jitter * 0.2, 0.05, 'triangle', 0.05, 0, 290);
         noiseBurst(0.012, 0.022, 3600, 0, 'highpass', 1.1);
+        break;
+      }
+      case 'hologram': {
+        // 全息光學格柵儀：格柵旋轉棘輪＋稜鏡三色折光雙重清鳴
+        const jitter = (Math.random() - 0.5) * 90;
+        tone(680 + jitter * 0.3, 0.04, 'triangle', 0.07, 0, 440);
+        tone(1980 + jitter, 0.1, 'sine', 0.055, 0.006, 2240 + jitter * 0.5);
+        tone(2960 + jitter * 1.1, 0.075, 'sine', 0.03, 0.014, 2800);
+        noiseBurst(0.014, 0.03, 3500, 0, 'highpass', 1.2);
         break;
       }
     }

@@ -90,7 +90,7 @@ test('v1.2.0 新增算術／位元密碼演算法往返加解密與 IC 診斷器
   assert.ok(diagBacon.suggestion.includes('培根'));
 });
 
-test('無限密碼挑戰全部 16 種演算法皆能穩定產生且驗證答案', () => {
+test('無限密碼挑戰全部 19 種演算法皆能穩定產生且驗證答案', () => {
   const algos: ChallengeAlgo[] = [
     'caesar',
     'atbash',
@@ -108,6 +108,9 @@ test('無限密碼挑戰全部 16 種演算法皆能穩定產生且驗證答案'
     'autokey',
     'baudot',
     'nihilist',
+    'grille',
+    'fourSquare',
+    'adfgx',
   ];
   for (const algo of algos) {
     const p = generateChallenge('medium', 20261210, algo);
@@ -134,10 +137,10 @@ test('挑戰連勝紀錄正確累計與歸零並解鎖成就', () => {
   assert.equal(s.challenge.bestStreak, 3);
 });
 
-test('v2.0.0 規模驗證：8 大展區 56 關、52 篇典藏與 75 項成就', () => {
-  assert.equal(CHAPTERS.length, 8);
+test('v2.1.0 規模驗證：9 大展區 63 關、60 篇典藏與 90 項成就', () => {
+  assert.equal(CHAPTERS.length, 9);
   const totalLevels = CHAPTERS.reduce((sum, c) => sum + c.levels.length, 0);
-  assert.equal(totalLevels, 56);
-  assert.equal(CODEX_ENTRIES.length, 52);
-  assert.equal(ACHIEVEMENTS.length, 75);
+  assert.equal(totalLevels, 63);
+  assert.equal(CODEX_ENTRIES.length, 60);
+  assert.equal(ACHIEVEMENTS.length, 90);
 });

@@ -1,15 +1,18 @@
-// 工具牆參考資料與高解析 Canvas 繪製（v2.0.0）：
-// 支援全 27 種密碼學工具牆（涵蓋第 1–8 章：新增 Autokey、Baudot、Hill 矩陣、Nihilist 與 RSA 數論）。
+// 工具牆參考資料與高解析 Canvas 繪製（v2.1.0）：
+// 支援全 30 種密碼學工具牆（涵蓋第 1–9 章：新增 卡丹旋轉格柵、Four-Square 四方雙鑰與 ADFGX 雙階分餾）。
 
 import {
   ALPHABET,
   bigramFrequency,
+  DEFAULT_GRILLE_HOLES,
   ENGLISH_FREQUENCY,
+  getGrilleRotationSteps,
   hillInverseMatrix,
   keywordTable,
   letterFrequency,
   modPow,
   MORSE_MAP,
+  type GrilleCoord,
 } from '../crypto/cipher';
 
 export const MORSE = MORSE_MAP;
@@ -24,7 +27,7 @@ export const TAP_CODE_GRID = 'ABCDEFGHIJLMNOPQRSTUVWXYZ';
 /** 標準 5×5 波利比奧斯／普萊費爾／比菲德基礎方陣（I 與 J 共用）。 */
 export const FIVE_BY_FIVE_IJ_GRID = 'ABCDEFGHIKLMNOPQRSTUVWXYZ';
 
-/** 所有已實作繪製邏輯的 27 種工具牆類型清單。 */
+/** 所有已實作繪製邏輯的 30 種工具牆類型清單。 */
 export const SUPPORTED_TOOL_WALL_KINDS = [
   'morse',
   'brute26',
@@ -53,6 +56,9 @@ export const SUPPORTED_TOOL_WALL_KINDS = [
   'hill',
   'nihilist',
   'rsa',
+  'grille',
+  'fourSquare',
+  'adfgx',
 ] as const;
 
 export interface ToolDrawInput {
@@ -1200,6 +1206,224 @@ export function drawToolWall(canvas: HTMLCanvasElement, input: ToolDrawInput): v
       ctx.fillStyle = 'rgba(232,220,194,0.75)';
       ctx.font = '18px "Noto Sans TC", sans-serif';
       ctx.fillText('因 n = 3×11 = 33, φ(33) = 20 且 3×7 ≡ 1 (mod 20)，對 1..26 皆具唯一可逆解。', 44, h - 38);
+      break;
+    }
+
+    case 'grille': {
+      const holes = (Array.isArray(data.holes) && data.holes.length === 2
+        ? data.holes
+        : DEFAULT_GRILLE_HOLES) as readonly [GrilleCoord, GrilleCoord];
+      const steps = getGrilleRotationSteps(holes);
+      const cipherStr = String(data.cipher ?? input.ciphertext ?? 'HOLOGRAM').toUpperCase();
+      const rawChars = cipherStr.replace(/[^A-Z]/g, '');
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '21px "Noto Sans TC", sans-serif';
+      ctx.fillText('卡丹 3×3 旋轉格柵：中心軸 (2,2) 固定為樞紐，每轉順時針 90° 透過青框亮孔讀 2 字元', 40, 110);
+
+      const angleLabels = ['0° 初始孔位', '90° 順時針', '180° 半周轉', '270° 末轉'];
+      const panelW = 216;
+      const cell = 54;
+      steps.forEach((pair, sIdx) => {
+        const px = 42 + sIdx * 238;
+        const py = 165;
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+        ctx.fillRect(px, py, panelW, 250);
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(px, py, panelW, 250);
+
+        ctx.fillStyle = '#67e8f9';
+        ctx.font = 'bold 18px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(angleLabels[sIdx], px + panelW / 2, py + 26);
+
+        const gx = px + (panelW - cell * 3) / 2;
+        const gy = py + 52;
+        for (let r = 0; r < 3; r += 1) {
+          for (let c = 0; c < 3; c += 1) {
+            const x = gx + c * cell;
+            const y = gy + r * cell;
+            const isCenter = r === 1 && c === 1;
+            const isHole = pair.some(([hr, hc]) => hr === r && hc === c);
+            ctx.fillStyle = isCenter
+              ? 'rgba(217,164,65,0.2)'
+              : isHole
+                ? 'rgba(34, 211, 238, 0.34)'
+                : 'rgba(15, 23, 42, 0.72)';
+            ctx.fillRect(x, y, cell - 4, cell - 4);
+            ctx.strokeStyle = isCenter
+              ? '#f5d27a'
+              : isHole
+                ? '#22d3ee'
+                : 'rgba(148, 163, 184, 0.32)';
+            ctx.lineWidth = isHole ? 2.4 : 1;
+            ctx.strokeRect(x, y, cell - 4, cell - 4);
+
+            const gridIdx = r * 3 + c;
+            const cellText = isCenter ? 'AXIS' : (rawChars[gridIdx] ?? String(gridIdx + 1));
+            ctx.fillStyle = isCenter ? '#f5d27a' : isHole ? '#ecfeff' : 'rgba(148,163,184,0.5)';
+            ctx.font = isCenter ? 'bold 12px "IBM Plex Mono", monospace' : 'bold 20px "IBM Plex Mono", monospace';
+            ctx.fillText(cellText, x + (cell - 4) / 2, y + (cell - 4) / 2 + 1);
+          }
+        }
+        ctx.fillStyle = '#a5f3fc';
+        ctx.font = '14px "IBM Plex Mono", monospace';
+        ctx.fillText(`(${pair[0][0] + 1},${pair[0][1] + 1}) & (${pair[1][0] + 1},${pair[1][1] + 1})`, px + panelW / 2, py + 230);
+      });
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(232,220,194,0.78)';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText(`密文 8 字依九宮格序寫入（跳過中心軸），再依 0° → 90° → 180° → 270° 各開孔由左至右依序讀出。`, 42, h - 42);
+      break;
+    }
+
+    case 'fourSquare': {
+      const key1 = String(data.key1 ?? 'OPTIC');
+      const key2 = String(data.key2 ?? 'LASER');
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText(`Four-Square 四方雙鑰表：右上關鍵字「${key1}」、左下關鍵字「${key2}」（對角矩形投影解密）`, 40, 108);
+
+      const cell = 38;
+      const topY = 148;
+      const gap = 225;
+      const leftX = 86;
+      const rightX = leftX + gap;
+      const botY = topY + gap - 18;
+
+      const labels = [
+        { x: leftX, y: topY, title: '左上 明文標準表', grid: FIVE_BY_FIVE_IJ_GRID, kLen: 0 },
+        { x: rightX, y: topY, title: `右上 密鑰 ${key1}`, ...buildFiveByFiveSquare(key1) },
+        { x: leftX, y: botY, title: `左下 密鑰 ${key2}`, ...buildFiveByFiveSquare(key2) },
+        { x: rightX, y: botY, title: '右下 明文標準表', grid: FIVE_BY_FIVE_IJ_GRID, kLen: 0 },
+      ];
+
+      labels.forEach((sq, idx) => {
+        ctx.fillStyle = idx === 1 || idx === 2 ? '#f5d27a' : '#67e8f9';
+        ctx.font = 'bold 16px "Noto Sans TC", sans-serif';
+        ctx.fillText(sq.title, sq.x, sq.y - 12);
+        for (let r = 0; r < 5; r += 1) {
+          for (let c = 0; c < 5; c += 1) {
+            const ci = r * 5 + c;
+            const ch = sq.grid[ci] ?? '';
+            const cx = sq.x + c * cell;
+            const cy = sq.y + r * cell;
+            const isKey = ci < (sq.kLen ?? 0);
+            ctx.fillStyle = isKey
+              ? 'rgba(217,164,65,0.24)'
+              : idx === 1 || idx === 2
+                ? 'rgba(34,211,238,0.12)'
+                : 'rgba(130,185,255,0.08)';
+            ctx.fillRect(cx, cy, cell - 4, cell - 4);
+            ctx.strokeStyle = isKey ? '#f5d27a' : 'rgba(148,163,184,0.42)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx, cy, cell - 4, cell - 4);
+            ctx.textAlign = 'center';
+            ctx.fillStyle = isKey ? '#f5d27a' : '#e8eef7';
+            ctx.font = ch === 'I' ? 'bold 14px "IBM Plex Mono", monospace' : 'bold 17px "IBM Plex Mono", monospace';
+            ctx.fillText(ch === 'I' ? 'I/J' : ch, cx + (cell - 4) / 2, cy + (cell - 4) / 2 + 1);
+            ctx.textAlign = 'left';
+          }
+        }
+      });
+
+      // 右側幾何矩形說明卡片
+      const tipX = 568;
+      ctx.fillStyle = 'rgba(34,211,238,0.08)';
+      ctx.fillRect(tipX, 170, 412, 330);
+      ctx.strokeStyle = 'rgba(34,211,238,0.38)';
+      ctx.strokeRect(tipX, 170, 412, 330);
+      ctx.fillStyle = '#f5d27a';
+      ctx.font = 'bold 21px "Noto Sans TC", sans-serif';
+      ctx.fillText('四方投影幾何三步驟', tipX + 22, 206);
+      const guide = [
+        '1. 將密文每兩字分為一組 (C1, C2)',
+        `2. 在右上「${key1}」找 C1 座標 (r1, c2)`,
+        `3. 在左下「${key2}」找 C2 座標 (r2, c1)`,
+        '4. 交叉取列欄形成明文對：',
+        '   M1 = 左上標準表 [r1, c1]',
+        '   M2 = 右下標準表 [r2, c2]',
+        '5. 於工作台 [Tab] 可一鍵代入雙鑰還原',
+      ];
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      guide.forEach((line, idx) => ctx.fillText(line, tipX + 22, 250 + idx * 36));
+      break;
+    }
+
+    case 'adfgx': {
+      const polyKey = String(data.polyKey ?? 'CROWN');
+      const colKey = String(data.colKey ?? 'RAY');
+      const sq = buildFiveByFiveSquare(polyKey);
+      const adfgxAxis = ['A', 'D', 'F', 'G', 'X'];
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '20px "Noto Sans TC", sans-serif';
+      ctx.fillText(`ADFGX 雙階電報密陣：5×5 方陣關鍵字「${polyKey}」＋ 縱欄換位密鑰「${colKey}」`, 40, 108);
+
+      const cell = 64;
+      const gx = 92;
+      const gy = 178;
+      for (let i = 0; i < 5; i += 1) {
+        ctx.fillStyle = '#22d3ee';
+        ctx.font = 'bold 24px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(adfgxAxis[i], gx + i * cell + (cell - 6) / 2, gy - 20);
+        ctx.fillText(adfgxAxis[i], gx - 24, gy + i * cell + (cell - 6) / 2);
+      }
+      for (let r = 0; r < 5; r += 1) {
+        for (let c = 0; c < 5; c += 1) {
+          const idx = r * 5 + c;
+          const ch = sq.grid[idx] ?? '';
+          const isKey = idx < sq.keyLen;
+          const cx = gx + c * cell;
+          const cy = gy + r * cell;
+          ctx.fillStyle = isKey ? 'rgba(217,164,65,0.24)' : 'rgba(34,211,238,0.1)';
+          ctx.fillRect(cx, cy, cell - 6, cell - 6);
+          ctx.strokeStyle = isKey ? '#f5d27a' : 'rgba(148,163,184,0.45)';
+          ctx.strokeRect(cx, cy, cell - 6, cell - 6);
+          ctx.fillStyle = isKey ? '#f5d27a' : '#f1f5f9';
+          ctx.font = ch === 'I' ? 'bold 19px "IBM Plex Mono", monospace' : 'bold 24px "IBM Plex Mono", monospace';
+          ctx.fillText(ch === 'I' ? 'I/J' : ch, cx + (cell - 6) / 2, cy + (cell - 6) / 2 + 1);
+        }
+      }
+      ctx.textAlign = 'left';
+
+      const sx = 470;
+      ctx.fillStyle = 'rgba(34,211,238,0.08)';
+      ctx.fillRect(sx, 162, 510, 340);
+      ctx.strokeStyle = 'rgba(34,211,238,0.38)';
+      ctx.strokeRect(sx, 162, 510, 340);
+      ctx.fillStyle = '#f5d27a';
+      ctx.font = 'bold 22px "Noto Sans TC", sans-serif';
+      ctx.fillText(`第 2 階：縱欄換位密鑰「${colKey}」排序`, sx + 22, 200);
+
+      const cleanCol = colKey.toUpperCase().replace(/[^A-Z]/g, '');
+      const colOrder = [...cleanCol]
+        .map((c, idx) => ({ c, idx }))
+        .sort((a, b) => (a.c < b.c ? -1 : a.c > b.c ? 1 : a.idx - b.idx));
+      colOrder.forEach((item, rank) => {
+        const bx = sx + 26 + item.idx * 68;
+        ctx.fillStyle = 'rgba(217,164,65,0.22)';
+        ctx.fillRect(bx, 232, 54, 54);
+        ctx.strokeStyle = '#f5d27a';
+        ctx.strokeRect(bx, 232, 54, 54);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ecfeff';
+        ctx.font = 'bold 22px "IBM Plex Mono", monospace';
+        ctx.fillText(item.c, bx + 27, 250);
+        ctx.fillStyle = '#f5d27a';
+        ctx.font = '14px "IBM Plex Mono", monospace';
+        ctx.fillText(`#${rank + 1}`, bx + 27, 274);
+      });
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#e8dcc2';
+      ctx.font = '18px "Noto Sans TC", sans-serif';
+      ctx.fillText('1. 先依欄密鑰字母序計算各欄應歸還的原始長度，切回表格。', sx + 22, 326);
+      ctx.fillText('2. 逐列讀回等長成對字母座標（例：AD, GX, FA...）。', sx + 22, 368);
+      ctx.fillText('3. 左側 ADFGX 橫列縱欄反查每個雙字母對，即得最終明文。', sx + 22, 410);
       break;
     }
 

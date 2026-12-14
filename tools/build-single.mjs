@@ -27,11 +27,12 @@ const singleHtml = `<!doctype html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>密碼博物館夜班 v2.0.0 · Night Shift at the Cipher Museum</title>
-<meta name="description" content="3D 第一人稱密碼學解謎遊戲 v2.0.0：八大展區 56 道經典與量子數論密碼關卡、9 款精雕 3D 密碼機與結構拆解鑑賞室、互動式密碼工作台 v4。" />
+<title>密碼博物館夜班 v2.4.0 · Night Shift at the Cipher Museum</title>
+<meta name="description" content="3D 第一人稱密碼學解謎遊戲 v2.4.0：橫跨古埃及羅塞塔碑、巴比倫楔形泥板、斯巴達密碼棒、秦漢銅虎符與阿爾貝蒂雙盤日晷的三千年密碼史露天紀念群與九大展區 63 道謎題。" />
 <link rel="icon" type="image/svg+xml" href="${iconDataUri}" />
 <style>
-html, body, #root { margin: 0; height: 100%; overflow: hidden; background: #0b0e14; }
+html, body, #root { margin: 0; width: 100%; height: 100%; min-height: 100vh; overflow: hidden; background: #0b0e14; }
+#root { position: fixed; inset: 0; }
 body { font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
 ${cssCode}
 </style>

@@ -13,7 +13,10 @@ interface KeyCapEntry {
   velocityY: number;
   flash: number;
   topMat: THREE.MeshStandardMaterial;
+  bezelMat: THREE.MeshStandardMaterial;
   baseEmissive: number;
+  baseBezelColor: number;
+  hovered: boolean;
 }
 
 interface KeyLayoutSpec {
@@ -363,7 +366,10 @@ export class Keyboard3DRig {
       velocityY: 0,
       flash: 0,
       topMat,
+      bezelMat,
       baseEmissive,
+      baseBezelColor: theme.bezelHex,
+      hovered: false,
     });
   }
 
@@ -376,7 +382,16 @@ export class Keyboard3DRig {
     if (open) {
       this.group.visible = true;
       this.keyLight.visible = true;
+    } else {
+      this.setHoveredKey(null);
     }
+  }
+
+  public setHoveredKey(rawLabel: string | null): void {
+    const label = rawLabel ? normalizeKeyLabel(rawLabel) : null;
+    this.keys.forEach((entry, k) => {
+      entry.hovered = label !== null && k === label;
+    });
   }
 
   public pressKey(rawLabel: string): void {
@@ -438,26 +453,29 @@ export class Keyboard3DRig {
     );
     this.group.rotation.set(THREE.MathUtils.lerp(this.closedRotX, this.openRotX, clamped), 0, 0);
 
-    // 單鍵物理下壓與彈簧回彈動畫
+    // 單鍵物理下壓、懸停浮升與彈簧回彈動畫
     const keyStiffness = 260;
     const keyDamping = 22;
     this.keys.forEach((entry) => {
-      if (Math.abs(entry.offsetY) > 0.0001 || Math.abs(entry.velocityY) > 0.0005) {
-        const accel = -entry.offsetY * keyStiffness - entry.velocityY * keyDamping;
+      const targetRestOffset = entry.hovered ? 0.0024 : 0;
+      if (Math.abs(entry.offsetY - targetRestOffset) > 0.0001 || Math.abs(entry.velocityY) > 0.0005) {
+        const accel = -(entry.offsetY - targetRestOffset) * keyStiffness - entry.velocityY * keyDamping;
         entry.velocityY += accel * dt;
         entry.offsetY += entry.velocityY * dt;
-        entry.offsetY = Math.max(-0.017, Math.min(0.004, entry.offsetY));
+        entry.offsetY = Math.max(-0.017, Math.min(0.005, entry.offsetY));
         entry.group.position.y = entry.baseY + entry.offsetY;
       } else {
-        entry.offsetY = 0;
+        entry.offsetY = targetRestOffset;
         entry.velocityY = 0;
-        entry.group.position.y = entry.baseY;
+        entry.group.position.y = entry.baseY + targetRestOffset;
       }
 
       if (entry.flash > 0) {
         entry.flash = Math.max(0, entry.flash - dt * 5.5);
-        entry.topMat.emissiveIntensity = entry.baseEmissive + entry.flash * 0.72;
       }
+      entry.topMat.emissiveIntensity = entry.baseEmissive + entry.flash * 0.72 + (entry.hovered ? 0.24 : 0);
+      entry.bezelMat.emissive.setHex(entry.hovered ? entry.baseBezelColor : 0x000000);
+      entry.bezelMat.emissiveIntensity = entry.hovered ? 0.65 + entry.flash * 0.5 : entry.flash * 0.35;
     });
   }
 

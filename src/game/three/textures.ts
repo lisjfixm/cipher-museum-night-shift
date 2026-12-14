@@ -636,6 +636,7 @@ export function makePuzzleWallTexture(
     observatoryBlue: ['#0a172e', '#050b18'],
     teletypeGreen: ['#0a1d17', '#05100d'],
     quantumViolet: ['#160c24', '#0b0514'],
+    hologramCyan: ['#081b24', '#040d14'],
   };
   const [c0, c1] = bgMap[theme];
   const grad = ctx.createLinearGradient(0, 0, 0, height);
@@ -643,6 +644,33 @@ export function makePuzzleWallTexture(
   grad.addColorStop(1, c1);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
+
+  // 全息青藍莫列波紋干涉與十字光軸準星
+  if (theme === 'hologramCyan') {
+    const cx = width * 0.5;
+    const cy = height * 0.52;
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.11)';
+    ctx.lineWidth = 1.1;
+    for (let r = 80; r <= 520; r += 44) {
+      ctx.beginPath();
+      ctx.arc(cx - 26, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(165, 243, 252, 0.08)';
+    for (let r = 80; r <= 520; r += 44) {
+      ctx.beginPath();
+      ctx.arc(cx + 26, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(40, cy);
+    ctx.lineTo(width - 40, cy);
+    ctx.moveTo(cx, 36);
+    ctx.lineTo(cx, height - 36);
+    ctx.stroke();
+  }
 
   // 冷戰電傳綠底示波掃描紋
   if (theme === 'teletypeGreen') {
@@ -812,11 +840,93 @@ export function makePuzzleWallTexture(
     drawObservatoryCornerReticles(ctx, width, height);
   }
 
+  // 經典報紙版面分欄暗線與四角校對十字準星
+  if (theme === 'newspaper' || theme === 'redCircles') {
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.08)';
+    ctx.lineWidth = 1;
+    for (const cx of [width / 3, (width * 2) / 3]) {
+      ctx.beginPath();
+      ctx.moveTo(cx, 54);
+      ctx.lineTo(cx, height - 44);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.16)';
+    for (const [rx, ry] of [
+      [48, 48],
+      [width - 48, 48],
+      [48, height - 48],
+      [width - 48, height - 48],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 8, 0, Math.PI * 2);
+      ctx.moveTo(rx - 13, ry);
+      ctx.lineTo(rx + 13, ry);
+      ctx.moveTo(rx, ry - 13);
+      ctx.lineTo(rx, ry + 13);
+      ctx.stroke();
+    }
+  }
+
+  // 古羅馬石碑陰刻內斜面框與四角門楣徽印
+  if (theme === 'stone') {
+    ctx.strokeStyle = 'rgba(235, 224, 201, 0.09)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(42, 42, width - 84, height - 84);
+    ctx.strokeStyle = 'rgba(201, 161, 90, 0.28)';
+    for (const [cx, cy, dx, dy] of [
+      [42, 42, 1, 1],
+      [width - 42, 42, -1, 1],
+      [42, height - 42, 1, -1],
+      [width - 42, height - 42, -1, -1],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + dy * 24);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + dx * 24, cy);
+      ctx.stroke();
+    }
+  }
+
+  // 文藝復興羊皮紙細橫行暗格與雙環角紋
+  if (theme === 'parchment') {
+    ctx.strokeStyle = 'rgba(210, 185, 130, 0.06)';
+    ctx.lineWidth = 1;
+    for (let y = 112; y < height - 56; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(54, y);
+      ctx.lineTo(width - 54, y);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(54, 48);
+    ctx.lineTo(54, height - 48);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.2)';
+    for (const [fx, fy] of [
+      [50, 50],
+      [width - 50, 50],
+      [50, height - 50],
+      [width - 50, height - 50],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(fx, fy, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(fx, fy, 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
   // 外框裝飾
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 3;
   ctx.strokeRect(20, 20, width - 40, height - 40);
-  ctx.strokeStyle = theme === 'observatoryBlue' ? 'rgba(147,197,253,0.28)' : 'rgba(232,220,194,0.18)';
+  ctx.strokeStyle =
+    theme === 'observatoryBlue'
+      ? 'rgba(147,197,253,0.28)'
+      : theme === 'hologramCyan'
+        ? 'rgba(103,232,249,0.28)'
+        : 'rgba(232,220,194,0.18)';
   ctx.lineWidth = 1;
   ctx.strokeRect(30, 30, width - 60, height - 60);
 
@@ -858,13 +968,23 @@ export function makePuzzleWallTexture(
   ctx.textAlign = 'left';
   ctx.fillText(`EXHIBIT ${level.id}  ·  ${level.title}`, 64, headerY);
 
-  ctx.fillStyle = theme === 'observatoryBlue' ? 'rgba(186,218,255,0.72)' : 'rgba(232,220,194,0.58)';
+  ctx.fillStyle =
+    theme === 'observatoryBlue'
+      ? 'rgba(186,218,255,0.72)'
+      : theme === 'hologramCyan'
+        ? 'rgba(165,243,252,0.76)'
+        : 'rgba(232,220,194,0.58)';
   ctx.font = '20px "Noto Sans TC", monospace';
   ctx.textAlign = 'right';
   ctx.fillText(level.answerLabel, width - 64, headerY);
   ctx.textAlign = 'left';
 
-  ctx.strokeStyle = theme === 'observatoryBlue' ? 'rgba(147,197,253,0.36)' : 'rgba(217,164,65,0.35)';
+  ctx.strokeStyle =
+    theme === 'observatoryBlue'
+      ? 'rgba(147,197,253,0.36)'
+      : theme === 'hologramCyan'
+        ? 'rgba(34,211,238,0.38)'
+        : 'rgba(217,164,65,0.35)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(64, headerY + 26);
@@ -941,7 +1061,12 @@ export function makePuzzleWallTexture(
         ctx.fillText(sc.ch, x, y);
         ctx.shadowBlur = 0;
       } else {
-        ctx.fillStyle = theme === 'observatoryBlue' ? '#e6f0ff' : '#ebe0ca';
+        ctx.fillStyle =
+          theme === 'observatoryBlue'
+            ? '#e6f0ff'
+            : theme === 'hologramCyan'
+              ? '#e6fbff'
+              : '#ebe0ca';
         ctx.fillText(sc.ch, x, y);
       }
       if (sc.redCircle) {
@@ -1003,6 +1128,10 @@ const GRAND_HALL_INTROS: Record<number, [string, string]> = {
   8: [
     '博物館最深處的量子光學殿堂懸浮著紫水晶晶格，與中庭星盤遙遙共鳴出跨越世紀的秩序之美。',
     '本最終密室匯聚二階希爾線性矩陣、非對稱質數金鑰與多層複合封印，靜候萬象館長揭曉真章。',
+  ],
+  9: [
+    '藏於建築地心最深處的「幻」全息光學暗房交錯著莫列波紋、分光稜鏡與雙軸卡丹旋轉格柵。',
+    '此翼重現旋轉孔洞遮罩、四方雙鑰折射矩陣與 ADFGX 雙階分餾換位，展現光影幾何加密的巔峰美學。',
   ],
 };
 

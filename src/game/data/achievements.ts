@@ -10,7 +10,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ch3_clear', title: '抄經室破譯者', description: '完成第 3 章「換」全部 7 關', category: 'chapter', icon: 'book' },
   { id: 'ch4_clear', title: '鐘錶轉輪宗師', description: '完成第 4 章「織」全部 7 關', category: 'chapter', icon: 'gear' },
   { id: 'ch5_clear', title: '黃金總庫之主', description: '完成第 5 章「鑰」全部 7 關', category: 'chapter', icon: 'vault' },
-  { id: 'ch6_clear', title: '星象觀測大師', description: '完成第 6 章「星」全部 7 關', category: 'chapter', icon: 'compass' },
+  { id: 'ch6_clear', title: '鏡象星軌宗師', description: '完成第 6 章「鏡」全部 7 關', category: 'chapter', icon: 'compass' },
   { id: 'all_chapters', title: '深夜館長認證', description: '累計破譯 28 道展廳關卡', category: 'chapter', icon: 'trophy' },
   { id: 'all_35_clear', title: '五翼全館通關', description: '累計破譯 35 道展廳關卡', category: 'chapter', icon: 'trophy' },
   { id: 'all_42_clear', title: '六翼大滿貫', description: '通關全部 6 大展區共 42 道關卡', category: 'chapter', icon: 'trophy' },
@@ -22,7 +22,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'baconian_solver', title: '雙態隱士', description: '通關 5-2「培根雙態」', category: 'chapter', icon: 'eye' },
   { id: 'affine_solver', title: '模算術專家', description: '通關 5-3「仿射線性」', category: 'chapter', icon: 'sliders' },
   { id: 'xor_solver', title: '位元解碼者', description: '通關 5-4「十六進位 XOR」', category: 'chapter', icon: 'terminal' },
-  { id: 'playfair_solver', title: '雙字方陣破譯師', description: '通關 6-3「普萊費爾 5×5 方陣」', category: 'chapter', icon: 'grid' },
+  { id: 'playfair_solver', title: '雙字方陣破譯師', description: '通關 6-4「普萊費爾 5×5 方陣」', category: 'chapter', icon: 'grid' },
 
   // 精通與星級成就（16 項）
   { id: 'first_three_star', title: '零提示完美解', description: '首次在不使用提示下獲得 3 星評價', category: 'mastery', icon: 'star' },
@@ -86,7 +86,24 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'ch8_perfect', title: '量子相干滿星者', description: '第 8 章全數達成 3 星', category: 'mastery', icon: 'star' },
   { id: 'stars_168', title: '百六八星皇家極冠', description: '全部 56 關皆達成 3 星（168 / 168 星）', category: 'mastery', icon: 'trophy' },
   { id: 'exploded_inspector', title: '透視機械結構師', description: '在 360° 模型鑑賞室開啟「機械結構拆解」視圖', category: 'explorer', icon: 'layers' },
-  { id: 'codex_all_52', title: '全館典藏大成者', description: '解鎖全館全部 52 篇館長手札典藏', category: 'explorer', icon: 'book' },
+  { id: 'codex_all_52', title: '全館典藏大成者', description: '解鎖全館 52 篇以上館長手札典藏', category: 'explorer', icon: 'book' },
+
+  // v2.1.0 第 9 章、極速競時、閃電戰、工坊與金庫門成就（15 項，總計 90 項）
+  { id: 'ch9_clear', title: '全息光學大師', description: '完成第 9 章「幻」全部 7 關', category: 'chapter', icon: 'hologram' },
+  { id: 'all_63_clear', title: '九翼大圓滿宗師', description: '通關全館 9 大展區共 63 道關卡', category: 'chapter', icon: 'award' },
+  { id: 'grille_solver', title: '旋轉格柵透視者', description: '通關 9-1「九宮旋轉格柵」', category: 'chapter', icon: 'grid' },
+  { id: 'foursquare_solver', title: '四方雙鑰折射師', description: '通關 9-3「四方雙鑰折射」', category: 'chapter', icon: 'compass' },
+  { id: 'adfgx_solver', title: '前線雙階分餾官', description: '通關 9-5「雙階分餾電碼」', category: 'chapter', icon: 'terminal' },
+  { id: 'hologram_sovereign', title: '幻境終極館長', description: '破譯第 9 章終鎖 9-7「萬象全息終極聖印」', category: 'mastery', icon: 'hologram' },
+  { id: 'ch9_perfect', title: '零像差光學奇才', description: '第 9 章全數達成 3 星', category: 'mastery', icon: 'star' },
+  { id: 'stars_150', title: '百五十星璀璨館長', description: '累計獲得 150 顆星以上', category: 'mastery', icon: 'star' },
+  { id: 'stars_189', title: '百八九星九翼神冠', description: '全館 63 關皆達成 3 星（189 / 189 星）', category: 'mastery', icon: 'trophy' },
+  { id: 'codex_all_60', title: '萬象博物全書纂修者', description: '解鎖全館全部 60 篇館長手札典藏', category: 'explorer', icon: 'book' },
+  { id: 'door_showcase_inspector', title: '金門機械鑑賞員', description: '於 360° 鑑賞室檢視並開合金庫互動大門', category: 'explorer', icon: 'vault' },
+  { id: 'speedrun_first', title: '整章競時破關', description: '完成任一章節「章節極速競時賽」', category: 'challenge', icon: 'timer' },
+  { id: 'speedrun_sub120', title: '兩分鐘速通傳說', description: '於「章節極速競時賽」以 120 秒內通關單章 7 關', category: 'challenge', icon: 'bolt' },
+  { id: 'blitz_master_5', title: '一分鐘五連閃電手', description: '於「60 秒限時閃電戰」單局解出 5 題以上', category: 'challenge', icon: 'timer' },
+  { id: 'workshop_artisan', title: '謎題工坊工藝師', description: '於「謎題工坊」發佈自訂密室或完成特約密室挑戰', category: 'explorer', icon: 'wrench' },
 ];
 
 export function evaluateAchievements(save: SaveData): string[] {
@@ -107,6 +124,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (solvedIds.length >= 35) unlock('all_35_clear');
   if (solvedIds.length >= 42) unlock('all_42_clear');
   if (solvedIds.length >= 56) unlock('all_56_clear');
+  if (solvedIds.length >= 63) unlock('all_63_clear');
 
   if (save.records['1-5']) unlock('morse_listener');
   if (save.records['4-3']) unlock('polybius_nav');
@@ -116,7 +134,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.records['5-3']) unlock('affine_solver');
   if (save.records['5-4']) unlock('xor_solver');
   if (save.records['5-7']) unlock('grand_curator');
-  if (save.records['6-3']) unlock('playfair_solver');
+  if (save.records['6-4'] || save.records['6-3']) unlock('playfair_solver');
   if (save.records['6-7']) unlock('observatory_seal');
   if (save.records['7-1']) unlock('bifid_solver');
   if (save.records['7-3']) unlock('autokey_solver');
@@ -125,6 +143,10 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.records['8-3']) unlock('hill_solver');
   if (save.records['8-5']) unlock('rsa_solver');
   if (save.records['8-7']) unlock('quantum_sovereign');
+  if (save.records['9-1']) unlock('grille_solver');
+  if (save.records['9-3']) unlock('foursquare_solver');
+  if (save.records['9-5']) unlock('adfgx_solver');
+  if (save.records['9-7']) unlock('hologram_sovereign');
 
   const chCleared = (idx: number) => {
     const ch = CHAPTERS.find((c) => c.index === idx);
@@ -143,6 +165,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (chCleared(6)) unlock('ch6_clear');
   if (chCleared(7)) unlock('ch7_clear');
   if (chCleared(8)) unlock('ch8_clear');
+  if (chCleared(9)) unlock('ch9_clear');
 
   if (chPerfect(1)) unlock('ch1_perfect');
   if (chPerfect(2)) unlock('ch2_perfect');
@@ -152,6 +175,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (chPerfect(6)) unlock('ch6_perfect');
   if (chPerfect(7)) unlock('ch7_perfect');
   if (chPerfect(8)) unlock('ch8_perfect');
+  if (chPerfect(9)) unlock('ch9_perfect');
 
   if (records.some((r) => r.stars === 3)) unlock('first_three_star');
   if (totalStars >= 10) unlock('ten_stars');
@@ -160,7 +184,9 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (totalStars >= 84) unlock('perfect_all');
   if (totalStars >= 105) unlock('perfect_105');
   if (totalStars >= 126) unlock('stars_126');
+  if (totalStars >= 150) unlock('stars_150');
   if (totalStars >= 168) unlock('stars_168');
+  if (totalStars >= 189) unlock('stars_189');
 
   if (records.some((r) => r.bestTimeSec <= 20 && r.hintsUsed === 0)) unlock('speed_demon');
   if (records.filter((r) => r.attempts === 1).length >= 5) unlock('no_mistake_five');
@@ -172,6 +198,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.flags.usedKeypad) unlock('use_keypad');
   if (save.flags.usedShowcase) unlock('showcase_visitor');
   if (save.flags.testedShowcase) unlock('showcase_tester');
+  if (extraFlags.usedDoorShowcase) unlock('door_showcase_inspector');
   if (extraFlags.used3DKeyboard || extraFlags.used3DKeycap || extraFlags.used3dKeycap) unlock('keycap_3d_typist');
   if (extraFlags.walkedBetweenRooms) unlock('walk_between_rooms');
   if (extraFlags.backtrackedRoom) unlock('backtrack_visitor');
@@ -188,6 +215,7 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.unlockedCodex.length >= 25) unlock('codex_master_25');
   if (save.unlockedCodex.length >= 35) unlock('codex_collector_35');
   if (save.unlockedCodex.length >= 52) unlock('codex_all_52');
+  if (save.unlockedCodex.length >= 60) unlock('codex_all_60');
 
   if (save.challenge.totalSolved >= 1) unlock('challenge_first');
   if (Boolean(save.challenge.dailySolvedDate)) unlock('challenge_daily_master');
@@ -197,6 +225,14 @@ export function evaluateAchievements(save: SaveData): string[] {
   if (save.challenge.bestStreak >= 15) unlock('challenge_streak_15');
   if (save.challenge.totalSolved >= 10) unlock('challenge_ten');
   if (save.challenge.totalSolved >= 25) unlock('challenge_twenty_five');
+  if ((save.challenge.bestBlitzScore ?? 0) >= 5) unlock('blitz_master_5');
+
+  const speedruns = Object.values(save.speedrunBest ?? {});
+  if (speedruns.length >= 1) unlock('speedrun_first');
+  if (speedruns.some((t) => t > 0 && t <= 120)) unlock('speedrun_sub120');
+  if ((save.workshopCreated ?? 0) >= 1 || (save.workshopSolved?.length ?? 0) >= 1) {
+    unlock('workshop_artisan');
+  }
 
   return newlyUnlocked;
 }

@@ -335,7 +335,17 @@
 }
 
 .cm-bottom-hud.touch {
-  bottom: 152px;
+  bottom: 180px;
+}
+
+/* 橫向矮螢幕：虛擬鍵盤改置於搖桿右側，避免與搖桿重疊 */
+@media (max-height: 520px) {
+  .cm-bottom-hud.touch {
+    bottom: 14px;
+    left: 156px;
+    transform: none;
+    width: min(calc(100vw - 176px), 600px);
+  }
 }
 
 .cm-slots-bar {
@@ -720,10 +730,10 @@
   gap: 6px;
 }
 
-/* 8 展區皇家博物館網格（桌面 4 欄×2 列 / 平板 2 欄 / 行動 1 欄） */
+/* 9 展區皇家博物館對稱 3×3 網格（桌面 3×3 / 平板 2 欄 / 行動 1 欄） */
 .cm-chapter-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -910,7 +920,7 @@
   pointer-events: none;
 }
 
-@media (max-width: 1060px) {
+@media (max-width: 960px) {
   .cm-chapter-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -996,11 +1006,16 @@
     border-radius: 0;
     z-index: 45;
   }
-  .cm-minimap {
-    display: none;
-  }
   .cm-showcase-spec-card {
     display: none;
+  }
+  .cm-showcase-spec-card.mobile-open {
+    display: flex;
+    width: calc(100vw - 24px);
+    left: 12px;
+    top: 58px;
+    max-height: 62vh;
+    overflow-y: auto;
   }
 }
 
@@ -1054,77 +1069,6 @@
   display: none;
 }
 
-/* v2.0.0 互動式展廳平面小地圖 */
-.cm-minimap {
-  position: absolute;
-  left: 16px;
-  bottom: 20px;
-  z-index: 22;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(10, 14, 22, 0.82);
-  border: 1px solid rgba(217, 164, 65, 0.3);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: auto;
-}
-
-.cm-minimap-row {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.cm-minimap-room {
-  position: relative;
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
-}
-
-.cm-minimap-room.open {
-  border-color: rgba(74, 222, 128, 0.52);
-  background: rgba(74, 222, 128, 0.12);
-  color: #bbf7d0;
-}
-
-.cm-minimap-room.current {
-  border-color: var(--brass-bright);
-  background: rgba(217, 164, 65, 0.25);
-  color: var(--brass-bright);
-  box-shadow: 0 0 10px rgba(217, 164, 65, 0.35);
-}
-
-.cm-minimap-room:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.cm-minimap-bridge {
-  width: 8px;
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(248, 113, 113, 0.45);
-}
-
-.cm-minimap-bridge.open {
-  background: rgba(74, 222, 128, 0.78);
-}
-
 /* v2.0.0 破譯成功星級結算浮動卡 */
 .cm-victory-card {
   width: min(94vw, 520px);
@@ -1142,15 +1086,15 @@
   animation: cm-banner-in 0.25s ease-out both;
 }
 
-/* v2.0.0 360° 鑑賞室工藝藍圖規格卡 */
+/* v2.0.0 / v2.1.0 360° 鑑賞室工藝藍圖規格卡 */
 .cm-showcase-spec-card {
   position: absolute;
   top: 66px;
   left: 16px;
-  width: 268px;
+  width: 278px;
   padding: 14px 16px;
   border-radius: 13px;
-  background: rgba(11, 15, 23, 0.82);
+  background: rgba(11, 15, 23, 0.84);
   border: 1px solid rgba(217, 164, 65, 0.32);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -1161,3 +1105,104 @@
   z-index: 24;
   pointer-events: auto;
 }
+
+/* v2.1.0 工作台推薦分頁亮點、競時標籤、閃電戰與工坊網格 */
+.cm-rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brass-bright);
+  box-shadow: 0 0 6px var(--brass-bright);
+  margin-left: 2px;
+}
+
+.cm-speedrun-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  color: #67e8f9;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cm-speedrun-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  color: #67e8f9;
+  font-size: 11px;
+}
+
+.cm-challenge-cipher {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: rgba(217, 164, 65, 0.1);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+  color: var(--brass-bright);
+  word-break: break-word;
+}
+
+.cm-blitz-banner {
+  padding: 18px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(10, 22, 34, 0.9), rgba(12, 16, 24, 0.94));
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cm-workshop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 12px;
+}
+
+.cm-workshop-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(217, 164, 65, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* v2.2.0 中央空曠序廳極簡右上角工具列與門前暖銅提示 */
+.cm-hub-corner {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(11, 14, 21, 0.72);
+  border: 1px solid rgba(217, 164, 65, 0.26);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+}
+
+.cm-prompt-chip.hub-near {
+  background: rgba(24, 19, 12, 0.88);
+  border-color: rgba(217, 164, 65, 0.62);
+  color: var(--brass-bright);
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 16px rgba(217, 164, 65, 0.16);
+}
+

@@ -1,5 +1,6 @@
 import {
   a1z26Encrypt,
+  adfgxEncrypt,
   affineEncrypt,
   atbashTransform,
   autokeyEncrypt,
@@ -8,12 +9,15 @@ import {
   bifidEncrypt,
   caesarEncrypt,
   encodeMorse,
+  fourSquareEncrypt,
+  grilleEncrypt,
   hexXorEncrypt,
   keywordTable,
   nihilistEncrypt,
   railFenceEncrypt,
   substitutionEncrypt,
   vigenereEncrypt,
+  type GrilleCoord,
 } from '../crypto/cipher';
 import type { ChallengeAlgo, ChallengePuzzle } from '../types';
 
@@ -34,6 +38,9 @@ export const ALL_CHALLENGE_ALGOS: readonly ChallengeAlgo[] = [
   'autokey',
   'baudot',
   'nihilist',
+  'grille',
+  'fourSquare',
+  'adfgx',
 ];
 
 const WORD_BANK: Record<'easy' | 'medium' | 'hard', string[]> = {
@@ -41,6 +48,46 @@ const WORD_BANK: Record<'easy' | 'medium' | 'hard', string[]> = {
   medium: ['LANTERN', 'ARCHIVE', 'CHAMBER', 'COMPASS', 'PENDANT', 'CIPHERS', 'MYSTERY', 'PARLOUR', 'GALLERY', 'MONOLITH'],
   hard: ['CHRONOMETER', 'LABYRINTH', 'ASTROLABE', 'ENCRYPTION', 'NIGHTWATCH', 'SCRIPTORIUM', 'TRANSPOSE', 'CLOCKTOWER'],
 };
+
+const GRILLE_WORDS = [
+  'HOLOGRAM',
+  'APERTURE',
+  'SPECTRUM',
+  'PARALLAX',
+  'ILLUSION',
+  'TWILIGHT',
+  'STARGAZE',
+  'PENDULUM',
+  'KEYSTONE',
+  'ARTIFACT',
+];
+
+const FOUR_SQUARE_WORDS: Record<'easy' | 'medium' | 'hard', string[]> = {
+  easy: ['CIPHER', 'PORTAL', 'PRISMS', 'OPTICS', 'BEACON', 'MATRIX', 'VECTOR', 'CRYPTA'],
+  medium: ['SPECTRUM', 'PARALLAX', 'CHAMBERS', 'MONOLITH', 'STARGAZE', 'TREASURE'],
+  hard: ['ENCRYPTION', 'CLOCKTOWER', 'NIGHTSHIFT', 'CHRONICLES'],
+};
+
+const GRILLE_PRESETS: readonly (readonly [GrilleCoord, GrilleCoord])[] = [
+  [[0, 0], [1, 2]],
+  [[0, 2], [1, 0]],
+  [[0, 0], [0, 1]],
+  [[2, 0], [0, 1]],
+];
+
+const FOUR_SQUARE_PAIRS: readonly [string, string][] = [
+  ['OPTIC', 'LASER'],
+  ['PRISM', 'LIGHT'],
+  ['CROWN', 'BEAM'],
+  ['STAR', 'MOON'],
+];
+
+const ADFGX_KEYS: readonly [string, string][] = [
+  ['CROWN', 'RAY'],
+  ['VAULT', 'WAR'],
+  ['OPTIC', 'KEY'],
+  ['PRISM', 'STAR'],
+];
 
 const VIG_KEYS = ['KEY', 'OWL', 'LOCK', 'DARK', 'MOON', 'SEAL', 'TIME'];
 const SUB_KEYS = ['CIPHER', 'MUSEUM', 'VAULT', 'NIGHT', 'CLOCK'];
@@ -109,7 +156,20 @@ export function generateChallenge(
   const rand = mulberry32(seed);
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)];
   const algo = forcedAlgo ?? pick(ALL_CHALLENGE_ALGOS);
-  const word = pick(WORD_BANK[difficulty]);
+  const pickSafeWord = (): string => {
+    if (algo === 'grille') return pick(GRILLE_WORDS);
+    if (algo === 'fourSquare') return pick(FOUR_SQUARE_WORDS[difficulty]);
+    if (algo === 'tapcode') {
+      const pool = WORD_BANK[difficulty].filter((w) => !w.includes('K'));
+      return pool.length > 0 ? pick(pool) : 'VAULT';
+    }
+    if (algo === 'bifid' || algo === 'nihilist' || algo === 'adfgx') {
+      const pool = WORD_BANK[difficulty].filter((w) => !w.includes('J'));
+      return pool.length > 0 ? pick(pool) : 'VAULT';
+    }
+    return pick(WORD_BANK[difficulty]);
+  };
+  const word = pickSafeWord();
   const id = `ch-${algo}-${seed}`;
 
   switch (algo) {
@@ -348,6 +408,51 @@ export function generateChallenge(
         clue: `加數密鑰：${addKey}（I/J 共格）`,
         answer: word,
         hint: `依序減去 ${addKey} 的 5×5 雙位座標值再反查方陣，首字母為 ${word[0]}。`,
+      };
+    }
+    case 'grille': {
+      const holes = pick(GRILLE_PRESETS);
+      const ciphertext = grilleEncrypt(word, holes);
+      return {
+        id,
+        algo,
+        algoName: '卡丹旋轉格柵',
+        difficulty,
+        prompt: `使用 3×3 旋轉格柵（初始孔 (${holes[0][0] + 1},${holes[0][1] + 1}) 與 (${holes[1][0] + 1},${holes[1][1] + 1})，順時針 90° 四轉）讀取密文：`,
+        ciphertext,
+        clue: `孔洞參數：${holes[0][0]},${holes[0][1]};${holes[1][0]},${holes[1][1]}`,
+        answer: word,
+        hint: `中心 X 為軸，0° 讀取兩字為 ${word.slice(0, 2)}，共 8 字。`,
+      };
+    }
+    case 'fourSquare': {
+      const [k1, k2] = pick(FOUR_SQUARE_PAIRS);
+      const ciphertext = fourSquareEncrypt(word, k1, k2);
+      return {
+        id,
+        algo,
+        algoName: 'Four-Square 四方雙鑰',
+        difficulty,
+        prompt: `請以四方密碼（右上「${k1}」、左下「${k2}」，I/J 共格）還原雙字組密文：`,
+        ciphertext,
+        clue: `雙鑰：${k1} ＋ ${k2}（每組兩字對角投影）`,
+        answer: word,
+        hint: `首對密字 ${ciphertext.slice(0, 2)} 對應明文前兩字 ${word.slice(0, 2)}。`,
+      };
+    }
+    case 'adfgx': {
+      const [polyKey, colKey] = pick(ADFGX_KEYS);
+      const ciphertext = adfgxEncrypt(word, polyKey, colKey);
+      return {
+        id,
+        algo,
+        algoName: 'ADFGX 雙階分餾',
+        difficulty,
+        prompt: `解開一戰雙階 ADFGX 電報：方陣關鍵字「${polyKey}」、縱欄密鑰「${colKey}」：`,
+        ciphertext,
+        clue: `方陣：${polyKey} ｜ 欄密鑰：${colKey}`,
+        answer: word,
+        hint: `先對密文依 ${colKey} 執行欄換位反解，再由 ${polyKey} 方陣轉出明文（首字 ${word[0]}）。`,
       };
     }
   }

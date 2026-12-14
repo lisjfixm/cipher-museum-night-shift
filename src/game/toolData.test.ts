@@ -43,6 +43,9 @@ test('所有工具牆種類皆受支援，窮舉列表含 26 行，且第 3 章�
     'hill',
     'nihilist',
     'rsa',
+    'grille',
+    'fourSquare',
+    'adfgx',
     'none',
   ]);
   for (const ch of CHAPTERS) {

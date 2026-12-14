@@ -48,7 +48,12 @@ export type IconName =
   | 'radar'
   | 'award'
   | 'filter'
-  | 'spark';
+  | 'spark'
+  | 'hologram'
+  | 'share'
+  | 'timer'
+  | 'wrench'
+  | 'copy';
 
 interface IconProps extends SVGProps<SVGSVGElement> {
   name: IconName;
@@ -403,6 +408,46 @@ function renderPaths(name: IconName) {
       return (
         <>
           <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" />
+        </>
+      );
+    case 'hologram':
+      return (
+        <>
+          <polygon points="12 2.5 21 18.5 3 18.5" />
+          <polygon points="12 8 16.5 16 7.5 16" />
+          <line x1="12" y1="2.5" x2="12" y2="21.5" />
+          <circle cx="12" cy="13.5" r="1.4" />
+        </>
+      );
+    case 'share':
+      return (
+        <>
+          <circle cx="18" cy="5" r="3" />
+          <circle cx="6" cy="12" r="3" />
+          <circle cx="18" cy="19" r="3" />
+          <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+          <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+        </>
+      );
+    case 'timer':
+      return (
+        <>
+          <line x1="10" y1="2" x2="14" y2="2" />
+          <line x1="12" y1="14" x2="15" y2="11" />
+          <circle cx="12" cy="14" r="8" />
+        </>
+      );
+    case 'wrench':
+      return (
+        <>
+          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+        </>
+      );
+    case 'copy':
+      return (
+        <>
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </>
       );
   }

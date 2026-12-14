@@ -68,6 +68,7 @@ function glassLensMat(color = 0xd8f0ff, opacity = 0.34): THREE.MeshStandardMater
     opacity,
     roughness: 0.05,
     metalness: 0.18,
+    depthWrite: false,
   });
 }
 
@@ -297,6 +298,8 @@ export function buildHeroMachine(kind: MachineKind, accent: number): AnimatedMac
       return buildTeletypeMachineModel(accent);
     case 'quantum':
       return buildQuantumLatticeModel(accent);
+    case 'hologram':
+      return buildHologramProjectorModel(accent);
   }
 }
 
@@ -425,7 +428,7 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
   guideRod.position.set(0, -0.14, 0.09);
   carriage.add(carriageRail, guideRod);
 
-  // 40 段橡膠主滾軸＋兩端黃銅金屬端蓋
+  // 40 段橡膠主滾軸＋兩端黃銅金屬端蓋＋鍍鉻釋紙撥桿（1-2）
   const platen = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 1.84, 40), rubber);
   platen.rotation.z = Math.PI / 2;
   carriage.add(platen);
@@ -436,6 +439,12 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
     const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.14, 24), chrome);
     axle.rotation.z = Math.PI / 2;
     axle.position.x = sx * 0.98;
+    // 釋紙撥桿（Paper Release Lever）
+    const relLever = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.085, 0.026), chrome);
+    relLever.position.set(sx * 0.89, 0.095, -0.06);
+    relLever.rotation.x = -0.35;
+    const relKnob = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), brass);
+    relKnob.position.set(sx * 0.89, 0.135, -0.075);
     // 滾花黃銅旋鈕（主輪＋16 道防滑滾花棱＋鍍鉻端蓋）
     const knobGroup = new THREE.Group();
     knobGroup.position.x = sx * 1.06;
@@ -453,8 +462,27 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
     knobCap.scale.set(0.45, 1, 1);
     knobCap.position.x = sx * 0.055;
     knobGroup.add(knobCap);
-    carriage.add(endCap, axle, knobGroup);
+    carriage.add(endCap, axle, relLever, relKnob, knobGroup);
   }
+
+  // 右側滑車退格黃銅響鐘與連桿擊錘（1-1）
+  const bellDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.082, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    brass,
+  );
+  bellDome.position.set(0.95, -0.04, -0.09);
+  bellDome.rotation.z = -0.45;
+  const bellNut = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.025, 12), chrome);
+  bellNut.position.set(0.985, -0.01, -0.09);
+  bellNut.rotation.z = -0.45;
+  const bellHammerPivot = new THREE.Group();
+  bellHammerPivot.position.set(0.84, -0.09, -0.09);
+  const hammerArm = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.095, 10), chrome);
+  hammerArm.position.y = 0.048;
+  const hammerHead = new THREE.Mesh(new THREE.SphereGeometry(0.018, 14, 10), brass);
+  hammerHead.position.y = 0.095;
+  bellHammerPivot.add(hammerArm, hammerHead);
+  carriage.add(bellDome, bellNut, bellHammerPivot);
 
   // 精密鍍鉻紙張壓桿、雙側壓臂、螺旋復位彈簧與雙槽紋橡膠壓紙輪
   const paperBail = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.72, 24), chrome);
@@ -478,10 +506,16 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
     rTrim.position.set(rx, 0.13, 0.068);
     carriage.add(roller, rTrim);
   }
-  // 黃銅刻度尺規條
+  // 黃銅精密刻痕尺規條（1-2）
   const scaleBar = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.024, 0.01), brass);
   scaleBar.position.set(0, 0.08, 0.118);
   carriage.add(scaleBar);
+  const notchMat = darkMetalMat(0x16181c, 0.5, 0.5);
+  for (let i = -12; i <= 12; i += 1) {
+    const notch = new THREE.Mesh(new THREE.BoxGeometry(0.006, i % 4 === 0 ? 0.018 : 0.01, 0.014), notchMat);
+    notch.position.set(i * 0.06, 0.083, 0.12);
+    carriage.add(notch);
+  }
 
   // S 形弧形鍍鉻回車桿＋人體工學撥片握把
   const returnCurve = new THREE.CatmullRomCurve3([
@@ -530,13 +564,15 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
     typebars.push(bar);
   }
 
-  // 三排階梯式 30 鍵圓形黃銅邊框鍵帽＋機械連桿＋底部空白鍵與復位彈簧
+  // 三排階梯式 30 鍵圓形黃銅邊框玻璃鏡面鍵帽（1-1）＋機械連桿＋底部空白鍵與復位彈簧
   const keyMeshes: { mesh: THREE.Group; baseY: number; press: number }[] = [];
   const keyCapMat = new THREE.MeshStandardMaterial({ color: 0xf4ebd6, roughness: 0.36 });
+  const keyGlassMat = glassLensMat(0xfff6e5, 0.28);
   const stemGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.1, 14);
   const rimGeo = new THREE.CylinderGeometry(0.054, 0.056, 0.026, 28);
   const bezelGeo = new THREE.TorusGeometry(0.049, 0.007, 12, 28);
   const capGeo = new THREE.CylinderGeometry(0.044, 0.045, 0.026, 28);
+  const glassCapGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.008, 24);
 
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 10; col += 1) {
@@ -549,7 +585,9 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
       bezel.position.y = 0.013;
       const cap = new THREE.Mesh(capGeo, keyCapMat);
       cap.position.y = 0.004;
-      kGroup.add(stem, rim, bezel, cap);
+      const glassTop = new THREE.Mesh(glassCapGeo, keyGlassMat);
+      glassTop.position.y = 0.018;
+      kGroup.add(stem, rim, bezel, cap, glassTop);
 
       const x = -0.69 + col * 0.152 + (row % 2) * 0.028;
       const y = 0.45 - row * 0.054;
@@ -605,6 +643,7 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
   let carriageOffset = 0;
   let strikeBar = -1;
   let strikeTimer = 0;
+  let bellTimer = 0;
 
   return {
     group,
@@ -614,6 +653,7 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
       carriageOffset = ((charIndex % 10) - 4.5) * 0.035;
       strikeBar = Math.abs(charIndex) % typebars.length;
       strikeTimer = 1;
+      bellTimer = 1;
     },
     update(dt: number) {
       for (const k of keyMeshes) {
@@ -631,6 +671,12 @@ function buildTypewriterModel(accent: number): AnimatedMachineRig {
         if (strikeBar >= 0 && typebars[strikeBar]) {
           typebars[strikeBar].rotation.x = 0.55 - Math.sin(strikeTimer * Math.PI) * 0.95;
         }
+      }
+      if (bellTimer > 0) {
+        bellTimer = Math.max(0, bellTimer - dt * 6);
+        bellHammerPivot.rotation.z = -0.35 + Math.sin(bellTimer * Math.PI * 2) * 0.35;
+      } else {
+        bellHammerPivot.rotation.z = -0.35;
       }
     },
   };
@@ -667,7 +713,7 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
     group.add(legScroll, footPad);
   }
 
-  // 階梯式八角大理石基座＋黃銅環飾
+  // 階梯式八角大理石基座＋黃銅環飾＋12 星宿黃銅浮雕釘（1-4）
   const baseLower = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.04, 0.16, 8), darkMarble);
   baseLower.position.y = 0.12;
   const baseUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.92, 0.1, 8), marble);
@@ -676,6 +722,13 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
   baseRing.rotation.x = Math.PI / 2;
   baseRing.position.y = 0.21;
   group.add(baseLower, baseUpper, baseRing);
+  for (let s = 0; s < 12; s += 1) {
+    const a = (s / 12) * Math.PI * 2;
+    const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.024, 0), bronze);
+    stud.position.set(Math.cos(a) * 0.96, 0.205, Math.sin(a) * 0.96);
+    stud.rotation.y = a;
+    group.add(stud);
+  }
 
   // 斜角青銅承台與鉚釘
   const stand = new THREE.Mesh(createBeveledBoxGeometry(2.02, 0.2, 0.98, 0.022, 3), darkBronze);
@@ -734,6 +787,28 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
   stepBezel.position.z = 0.032;
   dialRig.add(outerGearWheel, outerRing, stepBezel);
 
+  // 底部水平蝸桿傳動軸＋雙軸承座＋手搖曲柄（1-3）
+  const wormGroup = new THREE.Group();
+  wormGroup.position.set(0, -0.71, -0.015);
+  const wormAxis = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.78, 16), chromeMat());
+  wormAxis.rotation.z = Math.PI / 2;
+  const wormHelix = createSpringCoil(0.036, 0.36, 7, 0.011, bronze);
+  wormHelix.rotation.z = Math.PI / 2;
+  wormGroup.add(wormAxis, wormHelix);
+  // 右側小手搖曲柄把手
+  const crankArm = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.085, 0.018), bronze);
+  crankArm.position.set(0.39, 0.042, 0);
+  const crankHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.065, 12), darkBronze);
+  crankHandle.rotation.z = Math.PI / 2;
+  crankHandle.position.set(0.425, 0.08, 0);
+  wormGroup.add(crankArm, crankHandle);
+  for (const bx of [-0.26, 0.26]) {
+    const bearing = new THREE.Mesh(createBeveledBoxGeometry(0.048, 0.095, 0.075, 0.006, 2), darkBronze);
+    bearing.position.set(bx, -0.015, 0);
+    dialRig.add(bearing);
+  }
+  dialRig.add(wormGroup);
+
   // 26 顆外環斜角刻度凸粒與細分度點
   const tickGeo = createBeveledBoxGeometry(0.024, 0.072, 0.036, 0.004, 2);
   for (let i = 0; i < 26; i += 1) {
@@ -744,7 +819,7 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
     dialRig.add(tick);
   }
 
-  // 內可旋轉密碼圓盤（48 段圓盤＋同心雙刻環＋精密游標瞄準指針與六爪寶石座）
+  // 內可旋轉密碼圓盤（48 段圓盤＋同心三刻環＋精密游標瞄準指針與雙端卡尺環）（1-4）
   const innerDisc = new THREE.Group();
   const discBody = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.058, 48), bronze);
   discBody.rotation.x = Math.PI / 2;
@@ -754,7 +829,9 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
   innerRingOuter.position.z = 0.032;
   const innerRingMid = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.016, 16, 40), darkBronze);
   innerRingMid.position.z = 0.034;
-  innerDisc.add(innerRingOuter, innerRingMid);
+  const innerRingFine = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.008, 12, 36), bronze);
+  innerRingFine.position.z = 0.036;
+  innerDisc.add(innerRingOuter, innerRingMid, innerRingFine);
 
   // 精密游標瞄準尺（Alidade Pointer Vernier）與雙端瞄準缺口
   const vernierMain = new THREE.Mesh(createBeveledBoxGeometry(0.88, 0.042, 0.032, 0.005, 2), darkBronze);
@@ -802,6 +879,7 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
     },
     update(dt: number, elapsed: number) {
       innerDisc.rotation.z += (targetAngle - innerDisc.rotation.z) * Math.min(1, dt * 6);
+      wormGroup.rotation.x = innerDisc.rotation.z * 5.2;
       gears[0].rotation.z = -innerDisc.rotation.z * 1.8 + elapsed * 0.18;
       gears[1].rotation.z = innerDisc.rotation.z * 1.8 - elapsed * 0.18;
       centerGem.rotation.y = elapsed * 1.2;
@@ -811,7 +889,7 @@ function buildCipherDialModel(accent: number): AnimatedMachineRig {
 }
 
 // ============================================================================
-// 3. 修道院橡木活字密碼櫃與火漆壓印機（Chapter 3 · v1.3 哥德尖拱雕塑版）
+// 3. 修道院橡木活字密碼櫃與火漆壓印機（Chapter 3 · v2.1 哥德玫瑰花窗雕塑版）
 // ============================================================================
 function buildCipherBricksModel(accent: number): AnimatedMachineRig {
   const group = new THREE.Group();
@@ -842,7 +920,7 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
   }
   addCornerRivets(group, 1.08, 0.46, 0.475, brass, 0.014);
 
-  // 修道院哥德尖拱雕花框（立於櫃體後方，雙凹槽柱＋雙尖拱肋＋中央黃銅拱心石）
+  // 修道院哥德尖拱雕花框＋中央鏤空黃銅玫瑰花窗輪輻（1-5）
   const archGroup = new THREE.Group();
   archGroup.position.set(0, 0.47, -0.42);
   for (const sx of [-0.88, 0.88]) {
@@ -862,12 +940,29 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
     brassTrim.position.z = 0.024;
     archGroup.add(archRib, brassTrim);
   }
+  // 鏤空玫瑰花窗輪輻（Rose Tracery Wheel）
+  const roseGroup = new THREE.Group();
+  roseGroup.position.set(0, 0.82, -0.01);
+  const roseOuter = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.016, 12, 36), brass);
+  const roseInner = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.01, 10, 28), darkBrass);
+  const roseHub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.028, 16), brass);
+  roseHub.rotation.x = Math.PI / 2;
+  roseGroup.add(roseOuter, roseInner, roseHub);
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.46, 0.014), darkBrass);
+    spoke.rotation.z = a;
+    roseGroup.add(spoke);
+    const petalRing = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.007, 8, 18), brass);
+    petalRing.position.set(Math.cos(a) * 0.18, Math.sin(a) * 0.18, 0.006);
+    roseGroup.add(petalRing);
+  }
   const keystone = createLatheFinial(0.65, brass, 32);
   keystone.position.set(0, 1.18, 0.01);
-  archGroup.add(keystone);
+  archGroup.add(roseGroup, keystone);
   group.add(archGroup);
 
-  // 華麗展開泥金手抄本講架（自然拱起的雙頁羊皮紙＋四枚黃銅書角搭扣＋紅絲帶）
+  // 華麗展開泥金手抄本講架（自然拱起的雙頁羊皮紙＋金色頁緣飾條＋四枚黃銅書角搭扣＋紅絲帶）（1-6）
   const lectern = new THREE.Group();
   lectern.position.set(0, 0.72, -0.28);
   lectern.rotation.x = -0.34;
@@ -876,7 +971,6 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
   spine.position.set(0, 0, -0.008);
   lectern.add(bookCover, spine);
 
-  // 拱形書頁（CatmullRomCurve3 剖面擠出或弧形網格）
   for (const sx of [-1, 1]) {
     const pageGeo = new THREE.PlaneGeometry(0.41, 0.43, 14, 6);
     const pos = pageGeo.attributes.position;
@@ -889,7 +983,10 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
     pageGeo.computeVertexNormals();
     const page = new THREE.Mesh(pageGeo, ivory);
     page.position.set(sx * 0.215, 0, 0.026);
-    lectern.add(page);
+    // 泥金手抄本頁緣細金邊
+    const gildTrim = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.43, 0.014), brass);
+    gildTrim.position.set(sx * 0.422, 0, 0.022);
+    lectern.add(page, gildTrim);
   }
   const goldRibbon = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.48, 0.012), waxRed);
   goldRibbon.position.set(0, -0.05, 0.044);
@@ -943,22 +1040,29 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
     bricks.push({ mesh: bGroup, baseY: 0.59, bounce: 0 });
   }
 
-  // 右側火漆蠟印（波浪邊緣）與車床黃銅印章柄
+  // 右側火漆蠟印（波浪邊緣）與可下壓車床黃銅印章柄（1-6）
   const waxSeal = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.128, 0.026, 36), waxRed);
   waxSeal.position.set(0.84, 0.485, 0.35);
   const waxRim = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.014, 14, 32), waxRed);
   waxRim.rotation.x = Math.PI / 2;
   waxRim.position.set(0.84, 0.498, 0.35);
+  const stampGroup = new THREE.Group();
+  stampGroup.position.set(0.84, 0.52, 0.35);
+  const stampBaseDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.078, 0.022, 28), brass);
   const stampHandle = createLatheFinial(0.95, brass, 32);
-  stampHandle.position.set(0.84, 0.5, 0.35);
-  group.add(waxSeal, waxRim, stampHandle);
+  stampHandle.position.y = 0.01;
+  stampGroup.add(stampBaseDisk, stampHandle);
+  group.add(waxSeal, waxRim, stampGroup);
 
-  // 左側八角墨水瓶與弧形羽毛筆
+  // 左側八角墨水瓶（含深靛藍高光澤墨水液面）與弧形羽毛筆（1-6）
   const inkwell = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.078, 0.12, 8), darkMetalMat(0x1b222a));
   inkwell.position.set(-0.84, 0.53, 0.34);
   const inkCollar = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.012, 14, 28), brass);
   inkCollar.rotation.x = Math.PI / 2;
   inkCollar.position.set(-0.84, 0.59, 0.34);
+  const inkSurfaceMat = new THREE.MeshStandardMaterial({ color: 0x0b1630, roughness: 0.08, metalness: 0.35 });
+  const inkSurface = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.008, 20), inkSurfaceMat);
+  inkSurface.position.set(-0.84, 0.591, 0.34);
   const quillCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.84, 0.56, 0.34),
     new THREE.Vector3(-0.79, 0.72, 0.31),
@@ -969,7 +1073,7 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
   quillVane.scale.set(0.32, 1, 1);
   quillVane.position.set(-0.74, 0.83, 0.27);
   quillVane.rotation.z = -0.36;
-  group.add(inkwell, inkCollar, quillShaft, quillVane);
+  group.add(inkwell, inkCollar, inkSurface, quillShaft, quillVane);
 
   // 雙側車床黃銅燭台、接蠟盤與雙層動態火光
   const flames: THREE.Mesh[] = [];
@@ -994,11 +1098,14 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
     flames.push(flame);
   }
 
+  let stampPress = 0;
+
   return {
     group,
     triggerKeystroke(charIndex: number) {
       const b = bricks[Math.abs(charIndex) % bricks.length];
       if (b) b.bounce = 1;
+      stampPress = 1;
     },
     update(dt: number, elapsed: number) {
       for (const b of bricks) {
@@ -1006,6 +1113,12 @@ function buildCipherBricksModel(accent: number): AnimatedMachineRig {
           b.bounce = Math.max(0, b.bounce - dt * 5.5);
           b.mesh.position.y = b.baseY + Math.sin(b.bounce * Math.PI) * 0.12;
         }
+      }
+      if (stampPress > 0) {
+        stampPress = Math.max(0, stampPress - dt * 5.5);
+        stampGroup.position.y = 0.52 - Math.sin(stampPress * Math.PI) * 0.028;
+      } else {
+        stampGroup.position.y = 0.52;
       }
       flames.forEach((f, i) => {
         const s = 1.65 + Math.sin(elapsed * 9.5 + i * 2.1) * 0.24;
@@ -1055,15 +1168,27 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
     group.add(stayArm);
   }
 
-  // 三具多齒黃銅轉輪（含 26 齒拇指撥輪、細齒棘輪環、字母刻度環與轉輪軸）
+  // 三具多齒黃銅轉輪 ＋ 左端反射器鼓輪 (UKW) ＋ 上方三視窗金屬觀察護罩（1-7）
   const rotors: THREE.Group[] = [];
   const thumbWheelGeo = createToothedGearGeometry(0.225, 0.195, 26, 0.042, 0.045);
   const ratchetGeo = createToothedGearGeometry(0.185, 0.162, 26, 0.024, 0.045);
 
-  const rotorAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.04, 28), chrome);
+  const rotorAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.24, 28), chrome);
   rotorAxle.rotation.z = Math.PI / 2;
-  rotorAxle.position.set(-0.22, 0.57, -0.24);
+  rotorAxle.position.set(-0.28, 0.57, -0.24);
   group.add(rotorAxle);
+
+  // 固定反射器鼓輪 (Reflektor UKW) 與鎖定撥叉（1-7）
+  const ukwDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.13, 36), steelMat);
+  ukwDrum.rotation.z = Math.PI / 2;
+  ukwDrum.position.set(-0.84, 0.57, -0.24);
+  const ukwRing = new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.014, 14, 36), brass);
+  ukwRing.rotation.y = Math.PI / 2;
+  ukwRing.position.set(-0.84, 0.57, -0.24);
+  const ukwLatch = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.16, 12), chrome);
+  ukwLatch.position.set(-0.84, 0.73, -0.24);
+  ukwLatch.rotation.z = 0.25;
+  group.add(ukwDrum, ukwRing, ukwLatch);
 
   for (let i = 0; i < 3; i += 1) {
     const rGroup = new THREE.Group();
@@ -1083,15 +1208,27 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
     collarRing.position.x = 0.0;
 
     rGroup.add(drum, thumbWheel, ratchet, collarRing);
-    rGroup.position.set(-0.56 + i * 0.34, 0.57, -0.24);
+    rGroup.position.set(-0.46 + i * 0.34, 0.57, -0.24);
     group.add(rGroup);
     rotors.push(rGroup);
 
     // 步進棘爪彈簧連桿
     const pawlSpring = createSpringCoil(0.014, 0.06, 5, 0.003, chrome);
-    pawlSpring.position.set(-0.56 + i * 0.34 - 0.06, 0.54, -0.04);
+    pawlSpring.position.set(-0.46 + i * 0.34 - 0.06, 0.54, -0.04);
     pawlSpring.rotation.x = Math.PI / 2;
     group.add(pawlSpring);
+  }
+
+  // 三視窗轉輪觀察護罩橋架（鏤空不遮轉輪）
+  for (const rz of [-0.36, -0.12]) {
+    const shieldRail = new THREE.Mesh(createBeveledBoxGeometry(1.16, 0.028, 0.028, 0.005, 2), panelMat);
+    shieldRail.position.set(-0.14, 0.77, rz);
+    group.add(shieldRail);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const divRib = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.03, 0.25), brass);
+    divRib.position.set(-0.63 + i * 0.34, 0.77, -0.24);
+    group.add(divRib);
   }
 
   // 右側雙內嵌類比電壓表（含外框、表盤刻度、指針樞軸與弧形玻璃表鏡）
@@ -1160,13 +1297,13 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
 
   // 26 顆琥珀寶石玻璃燈泡顯示盤（黃銅表圈＋圓頂琥珀玻璃寶石）
   const lamps: THREE.MeshStandardMaterial[] = [];
-  const lampBezelGeo = new THREE.TorusGeometry(0.038, 0.007, 12, 24);
-  const lampJewelGeo = new THREE.SphereGeometry(0.034, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  const lampBezelGeo = new THREE.TorusGeometry(0.036, 0.006, 12, 24);
+  const lampJewelGeo = new THREE.SphereGeometry(0.032, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
   for (let row = 0; row < 3; row += 1) {
     const cols = row === 2 ? 8 : 9;
     for (let c = 0; c < cols; c += 1) {
       const lx = -0.56 + c * 0.155 + (row === 2 ? 0.075 : 0);
-      const lz = 0.06 + row * 0.145;
+      const lz = 0.02 + row * 0.12;
       const bezel = new THREE.Mesh(lampBezelGeo, brass);
       bezel.rotation.x = Math.PI / 2;
       bezel.position.set(lx, 0.518, lz);
@@ -1182,6 +1319,27 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
       jewel.position.set(lx, 0.516, lz);
       group.add(bezel, jewel);
       lamps.push(lMat);
+    }
+  }
+
+  // 前甲板 26 顆聯動微型機械圓鍵（兩列各 13 鍵，與轉輪燈盤四重同步）（1-8）
+  const miniKeys: { mesh: THREE.Group; baseY: number; press: number }[] = [];
+  const miniRimGeo = new THREE.CylinderGeometry(0.031, 0.033, 0.018, 20);
+  const miniCapGeo = new THREE.CylinderGeometry(0.026, 0.027, 0.014, 20);
+  const miniCapMat = new THREE.MeshStandardMaterial({ color: 0x1e222b, roughness: 0.38, metalness: 0.3 });
+  for (let row = 0; row < 2; row += 1) {
+    for (let col = 0; col < 13; col += 1) {
+      const kGrp = new THREE.Group();
+      const rim = new THREE.Mesh(miniRimGeo, chrome);
+      const cap = new THREE.Mesh(miniCapGeo, miniCapMat);
+      cap.position.y = 0.008;
+      kGrp.add(rim, cap);
+      const kx = -0.69 + col * 0.115 + (row === 1 ? 0.035 : 0);
+      const kz = 0.365 + row * 0.078;
+      const ky = 0.532;
+      kGrp.position.set(kx, ky, kz);
+      group.add(kGrp);
+      miniKeys.push({ mesh: kGrp, baseY: ky, press: 0 });
     }
   }
 
@@ -1238,11 +1396,19 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
       activeLamp = Math.abs(charIndex) % lamps.length;
       lampTimer = 1;
       needleKick = 1;
+      const mk = miniKeys[Math.abs(charIndex) % miniKeys.length];
+      if (mk) mk.press = 1;
     },
     update(dt: number, elapsed: number) {
       rotors.forEach((r, idx) => {
         r.rotation.x += (targetRot[idx] - r.rotation.x) * Math.min(1, dt * 8);
       });
+      for (const mk of miniKeys) {
+        if (mk.press > 0) {
+          mk.press = Math.max(0, mk.press - dt * 7);
+          mk.mesh.position.y = mk.baseY - Math.sin(mk.press * Math.PI) * 0.016;
+        }
+      }
       if (lampTimer > 0) {
         lampTimer = Math.max(0, lampTimer - dt * 3.5);
         lamps.forEach((m, idx) => {
@@ -1258,27 +1424,68 @@ function buildRotorEnigmaModel(accent: number): AnimatedMachineRig {
 }
 
 // ============================================================================
-// 5. 地下黃金總庫五環真空管密碼機（Chapter 5 · v1.3 高面數雕塑版）
+// 5. 地下黃金總庫五環真空管密碼機（Chapter 5 · v2.1 壓力錶盤與紫銅散熱環版）
 // ============================================================================
 function buildVaultCryptographModel(accent: number): AnimatedMachineRig {
   const group = new THREE.Group();
   const obsidian = darkMetalMat(0x131316, 0.3, 0.76);
   const gold = brassMat(accent, 0.22, 0.9);
   const darkGold = brassMat(0x7c5c22, 0.38, 0.8);
+  const copperMat = brassMat(0xb8683a, 0.3, 0.86);
   const chrome = chromeMat();
   const glassMat = glassLensMat(0xfff0d4, 0.26);
 
-  // 八角斜角黑曜石與拉絲黃金雙層底座＋黃金鑲邊機殼
+  // 八角斜角黑曜石與拉絲黃金雙層底座＋底座紫銅散熱波紋環（1-9）
   const baseLower = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 1.18, 0.16, 8), obsidian);
   baseLower.position.y = 0.08;
   const baseTrim = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.06, 0.055, 8), gold);
   baseTrim.position.y = 0.185;
+  for (let i = 0; i < 8; i += 1) {
+    const a1 = (i / 8) * Math.PI * 2;
+    const a2 = ((i + 1) / 8) * Math.PI * 2;
+    const mx = (Math.cos(a1) + Math.cos(a2)) * 0.5 * 1.12;
+    const mz = (Math.sin(a1) + Math.sin(a2)) * 0.5 * 1.12;
+    const fin = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.011, 10, 20), copperMat);
+    fin.position.set(mx, 0.12, mz);
+    fin.rotation.y = -(a1 + a2) * 0.5 + Math.PI / 2;
+    group.add(fin);
+  }
   const housing = new THREE.Mesh(createBeveledBoxGeometry(2.08, 0.36, 0.98, 0.026, 3), obsidian);
   housing.position.set(0, 0.39, -0.02);
   const frontBar = new THREE.Mesh(createBeveledBoxGeometry(1.86, 0.055, 0.04, 0.008, 2), gold);
   frontBar.position.set(0, 0.38, 0.48);
   group.add(baseLower, baseTrim, housing, frontBar);
   addCornerRivets(group, 0.96, 0.42, 0.575, gold, 0.016);
+
+  // 前方中央傾斜黃銅壓力錶盤＋動態紅針（1-9）
+  const pGaugeGroup = new THREE.Group();
+  pGaugeGroup.position.set(0, 0.44, 0.49);
+  pGaugeGroup.rotation.x = 0.38;
+  const pBezel = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.016, 14, 36), gold);
+  const pFace = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.105, 0.105, 0.02, 32),
+    new THREE.MeshStandardMaterial({ color: 0xf4ecd8, roughness: 0.45 }),
+  );
+  pFace.rotation.x = Math.PI / 2;
+  const pGlass = new THREE.Mesh(
+    new THREE.SphereGeometry(0.106, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.35),
+    glassLensMat(0xeef8ff, 0.3),
+  );
+  pGlass.rotation.x = Math.PI / 2;
+  pGlass.scale.set(1, 1, 0.25);
+  pGlass.position.z = 0.012;
+  const pNeedlePivot = new THREE.Group();
+  pNeedlePivot.position.z = 0.018;
+  const pNeedle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.008, 0.085, 0.006),
+    new THREE.MeshStandardMaterial({ color: 0xc92a2a, roughness: 0.3 }),
+  );
+  pNeedle.position.y = 0.036;
+  const pCap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 16), gold);
+  pCap.rotation.x = Math.PI / 2;
+  pNeedlePivot.add(pNeedle, pCap);
+  pGaugeGroup.add(pBezel, pFace, pNeedlePivot, pGlass);
+  group.add(pGaugeGroup);
 
   // 雙側黃金軸承支架＋同軸中心主軸
   for (const sx of [-0.74, 0.74]) {
@@ -1431,6 +1638,7 @@ function buildVaultCryptographModel(accent: number): AnimatedMachineRig {
       pistons.forEach((p, idx) => {
         p.position.y = 0.9 + Math.sin(pulse * Math.PI + idx * 0.5) * 0.065;
       });
+      pNeedlePivot.rotation.z = -0.7 + Math.sin(elapsed * 3.1) * 0.18 + pulse * 1.15;
     },
   };
 }
@@ -1500,12 +1708,28 @@ function buildObservatoryArmillaryModel(accent: number): AnimatedMachineRig {
   // 渾天儀核心總成（位於 y = 0.94）
   const armillaryCenterY = 0.94;
 
-  // 固定外子午環＋天頂車床尖頂
+  // 固定外子午環＋12 度分刻度＋下方懸吊校準黃銅鉛垂（1-10）
   const outerMeridian = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.026, 20, 64), antiqueBrass);
   outerMeridian.position.y = armillaryCenterY;
   const apexFinial = createLatheFinial(0.75, brass, 36);
   apexFinial.position.set(0, armillaryCenterY + 0.69, 0);
   group.add(outerMeridian, apexFinial);
+  for (let m = 0; m < 12; m += 1) {
+    const ma = (m / 12) * Math.PI * 2;
+    const mMark = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.045), brass);
+    mMark.position.set(Math.cos(ma) * 0.68, armillaryCenterY + Math.sin(ma) * 0.68, 0);
+    mMark.rotation.z = ma;
+    group.add(mMark);
+  }
+  const plumbPivot = new THREE.Group();
+  plumbPivot.position.set(0, 0.72, 0.22);
+  const plumbCord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.24, 8), chrome);
+  plumbCord.position.y = -0.12;
+  const plumbBob = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.09, 16), brass);
+  plumbBob.rotation.x = Math.PI;
+  plumbBob.position.y = -0.27;
+  plumbPivot.add(plumbCord, plumbBob);
+  group.add(plumbPivot);
 
   // 巢狀旋轉黃道／赤道／赤緯三環
   const eclipticRing = new THREE.Group();
@@ -1607,6 +1831,7 @@ function buildObservatoryArmillaryModel(accent: number): AnimatedMachineRig {
 
       azimuthGear.rotation.z += dt * 0.18 * speed;
       drivePinion.rotation.z -= dt * 0.54 * speed;
+      plumbPivot.rotation.z = Math.sin(elapsed * 1.4) * 0.06 + energyPulse * 0.09;
 
       coreGroup.rotation.y = elapsed * 0.9;
       coreGroup.rotation.x = Math.sin(elapsed * 0.7) * 0.3;
@@ -1683,7 +1908,7 @@ function buildTeletypeMachineModel(accent: number): AnimatedMachineRig {
     group.add(post);
   }
 
-  // 穿孔紙帶導軌弧線與中央五軌光學讀頭橋架
+  // 穿孔紙帶導軌弧線＋中央五軌光學讀頭橋架＋右側輸出垂落紙帶（1-10）
   const tapeCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.68, 0.56, -0.18),
     new THREE.Vector3(-0.46, 0.54, -0.04),
@@ -1694,6 +1919,17 @@ function buildTeletypeMachineModel(accent: number): AnimatedMachineRig {
   tapeStrip.scale.set(1, 0.35, 1);
   group.add(tapeStrip);
 
+  const outputChute = new THREE.Mesh(createBeveledBoxGeometry(0.24, 0.05, 0.14, 0.006, 2), darkBrass);
+  outputChute.position.set(0.02, 0.55, 0.14);
+  const outTapeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.02, 0.56, 0.16),
+    new THREE.Vector3(0.04, 0.46, 0.38),
+    new THREE.Vector3(0.05, 0.22, 0.56),
+  ]);
+  const outTape = new THREE.Mesh(new THREE.TubeGeometry(outTapeCurve, 20, 0.026, 8, false), tapeMat);
+  outTape.scale.set(1, 1, 0.25);
+  group.add(outputChute, outTape);
+
   const readerBridge = new THREE.Mesh(createBeveledBoxGeometry(0.32, 0.16, 0.24, 0.014, 2), darkBrass);
   readerBridge.position.set(-0.44, 0.56, -0.02);
   group.add(readerBridge);
@@ -1703,7 +1939,7 @@ function buildTeletypeMachineModel(accent: number): AnimatedMachineRig {
     group.add(pin);
   }
 
-  // 右側傾斜式圓形綠光 CRT 示波器
+  // 右側傾斜式圓形綠光 CRT 示波器＋發光正弦波曲線網格（1-10）
   const crtGroup = new THREE.Group();
   crtGroup.position.set(0.58, 0.72, -0.12);
   crtGroup.rotation.set(-0.24, -0.22, 0);
@@ -1720,16 +1956,34 @@ function buildTeletypeMachineModel(accent: number): AnimatedMachineRig {
   crtGlass.position.z = 0.19;
   const waveRing = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.01, 12, 36), chrome);
   waveRing.position.z = 0.225;
-  crtGroup.add(crtCowl, crtBezel, crtScreen, crtGlass, waveRing);
+  const sineCurve = new THREE.CatmullRomCurve3(
+    Array.from({ length: 13 }, (_, idx) => {
+      const t = (idx / 12) * Math.PI * 2;
+      return new THREE.Vector3(-0.18 + (idx / 12) * 0.36, Math.sin(t * 2) * 0.06, 0.222);
+    }),
+  );
+  const sineWave = new THREE.Mesh(
+    new THREE.TubeGeometry(sineCurve, 32, 0.008, 8, false),
+    new THREE.MeshStandardMaterial({ color: 0xe6fff5, emissive: 0x6bffbe, emissiveIntensity: 1.8 }),
+  );
+  crtGroup.add(crtCowl, crtBezel, crtScreen, crtGlass, waveRing, sineWave);
   group.add(crtGroup);
 
-  // 前方滑動印字頭導軸與黃銅機械撥桿
+  // 前方滑動印字頭導軸、黃銅機械撥桿與左前側微型摩斯電鍵（1-10）
   const printRail = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.72, 24), chrome);
   printRail.rotation.z = Math.PI / 2;
   printRail.position.set(0, 0.54, 0.26);
   const printHead = new THREE.Mesh(createBeveledBoxGeometry(0.18, 0.16, 0.18, 0.012, 2), brass);
   printHead.position.set(0, 0.56, 0.26);
   group.add(printRail, printHead);
+
+  const morseBase = new THREE.Mesh(createBeveledBoxGeometry(0.18, 0.04, 0.26, 0.006, 2), brass);
+  morseBase.position.set(-0.84, 0.18, 0.44);
+  const morseArm = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.02, 0.2), chrome);
+  morseArm.position.set(-0.84, 0.225, 0.44);
+  const morseKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.024, 18), castIron);
+  morseKnob.position.set(-0.84, 0.245, 0.52);
+  group.add(morseBase, morseArm, morseKnob);
 
   const toggles: THREE.Mesh[] = [];
   for (let i = 0; i < 6; i += 1) {
@@ -1758,11 +2012,14 @@ function buildTeletypeMachineModel(accent: number): AnimatedMachineRig {
       if (reelSpin > 0) reelSpin = Math.max(0, reelSpin - dt * 3.8);
 
       printHead.position.x += (headTargetX - printHead.position.x) * Math.min(1, dt * 11);
+      morseArm.rotation.x = pulse > 0 ? 0.18 : 0;
+      outTape.rotation.z = Math.sin(elapsed * 3.5) * 0.025 + pulse * 0.05;
       reels.forEach((r, idx) => {
         r.rotation.z -= dt * (0.28 + reelSpin) * (idx === 0 ? 1 : 1.35);
       });
       waveRing.rotation.z = elapsed * 2.2;
       waveRing.scale.setScalar(0.88 + Math.sin(elapsed * 5.2) * 0.12 + pulse * 0.25);
+      sineWave.scale.y = 0.75 + Math.sin(elapsed * 8.4) * 0.35 + pulse * 0.55;
       crtMat.emissiveIntensity = 0.9 + Math.sin(elapsed * 4.2) * 0.18 + pulse * 1.45;
     },
   };
@@ -1783,6 +2040,7 @@ function buildQuantumLatticeModel(accent: number): AnimatedMachineRig {
     roughness: 0.12,
     metalness: 0.22,
   });
+  const prismMat = glassLensMat(0x88f7ff, 0.44);
   const beamMat = new THREE.MeshStandardMaterial({
     color: 0xe9d5ff,
     emissive: 0xa855f7,
@@ -1810,8 +2068,9 @@ function buildQuantumLatticeModel(accent: number): AnimatedMachineRig {
 
   const coreCenterY = 0.88;
 
-  // 三組 120° 超導雷射光學砲塔＋紫色干涉光束射向量子晶格核心
+  // 三組 120° 超導雷射光學砲塔＋相位調變銅環＋二向色分光三稜鏡（1-10）
   const emitterGroup = new THREE.Group();
+  const phaseRings: THREE.Mesh[] = [];
   for (let i = 0; i < 3; i += 1) {
     const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
     const px = Math.cos(a) * 0.78;
@@ -1828,10 +2087,22 @@ function buildQuantumLatticeModel(accent: number): AnimatedMachineRig {
     barrel.rotation.x = Math.PI / 2;
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.012, 12, 24), gold);
     collar.position.z = 0.1;
+    const phaseRing = new THREE.Mesh(createToothedGearGeometry(0.072, 0.058, 14, 0.018, 0.042), gold);
+    phaseRing.position.z = 0.135;
+    phaseRings.push(phaseRing);
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, 0.72, 12), beamMat);
     beam.rotation.x = Math.PI / 2;
     beam.position.z = 0.42;
-    emitter.add(barrel, collar, beam);
+    emitter.add(barrel, collar, phaseRing, beam);
+
+    // 內圈光學分光三稜鏡支柱（1-10）
+    const prismX = Math.cos(a) * 0.48;
+    const prismZ = Math.sin(a) * 0.48;
+    const prismPed = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.36, 12), titanium);
+    prismPed.position.set(prismX, 0.42, prismZ);
+    const prismBody = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.16, 3), prismMat);
+    prismBody.position.set(prismX, 0.68, prismZ);
+    prismBody.rotation.y = a;
 
     // 超導冷卻導管
     const pipeCurve = new THREE.CatmullRomCurve3([
@@ -1841,7 +2112,7 @@ function buildQuantumLatticeModel(accent: number): AnimatedMachineRig {
     ]);
     const pipe = new THREE.Mesh(new THREE.TubeGeometry(pipeCurve, 20, 0.015, 10, false), gold);
 
-    emitterGroup.add(pylon, emitter, pipe);
+    emitterGroup.add(pylon, emitter, prismPed, prismBody, pipe);
   }
   group.add(emitterGroup);
 
@@ -1896,10 +2167,288 @@ function buildQuantumLatticeModel(accent: number): AnimatedMachineRig {
       orbitRings[0].rotation.y += dt * 0.95 * mul;
       orbitRings[1].rotation.x -= dt * 0.78 * mul;
       orbitRings[2].rotation.z += dt * 0.64 * mul;
+      phaseRings.forEach((pr, idx) => {
+        pr.rotation.z += dt * 1.2 * mul * (idx % 2 === 0 ? 1 : -1);
+      });
       baseGear.rotation.z += dt * 0.16 * mul;
 
       crystalMat.emissiveIntensity = 0.95 + Math.sin(elapsed * 3.8) * 0.22 + pulse * 1.65;
       beamMat.opacity = 0.45 + Math.sin(elapsed * 6.0) * 0.15 + pulse * 0.4;
+    },
+  };
+}
+
+// ============================================================================
+// 6C. 第 9 章：全息光學與旋轉格柵投影儀（雙軸平衡環＋真開孔格柵＋三向分光稜鏡）
+// ============================================================================
+
+export function buildHologramProjectorModel(accent = 0x22d3ee): HeroMachineRig {
+  const group = new THREE.Group();
+  const brass = brassMat(0xcba352, 0.26, 0.86);
+  const darkAlloy = darkMetalMat(0x161b24, 0.34, 0.78);
+  const granite = new THREE.MeshStandardMaterial({ color: 0x1b212b, roughness: 0.74, metalness: 0.14 });
+  const titanium = chromeMat(0xcbd5e1, 0.22, 0.9);
+  const prismGlass = glassLensMat(0xa5f3fc, 0.48);
+
+  const coreHoloMat = new THREE.MeshStandardMaterial({
+    color: accent,
+    emissive: accent,
+    emissiveIntensity: 1.25,
+    roughness: 0.16,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.86,
+  });
+
+  const beamMat = new THREE.MeshStandardMaterial({
+    color: accent,
+    emissive: accent,
+    emissiveIntensity: 1.55,
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.1,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  // 六角花崗岩光學基準台＋鈦合金實驗平台＋微調測微腳墊
+  const graniteBase = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.96, 0.08, 6), granite);
+  graniteBase.position.y = 0.075;
+  graniteBase.castShadow = true;
+  graniteBase.receiveShadow = true;
+  const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.83, 0.017, 12, 48), brass);
+  collarRing.rotation.x = Math.PI / 2;
+  collarRing.position.y = 0.115;
+
+  const opticalStage = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.78, 0.055, 32), darkAlloy);
+  opticalStage.position.y = 0.14;
+  opticalStage.castShadow = true;
+  group.add(graniteBase, collarRing, opticalStage);
+
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const foot = createTurnedFoot(0.068, 0.052, brass);
+    foot.position.set(Math.cos(a) * 0.82, 0, Math.sin(a) * 0.82);
+    group.add(foot);
+  }
+
+  // 外圈 24 組游標刻度鉚釘
+  const tickGeo = new THREE.BoxGeometry(0.016, 0.014, 0.044);
+  for (let i = 0; i < 24; i += 1) {
+    const a = (i / 24) * Math.PI * 2;
+    const tick = new THREE.Mesh(tickGeo, i % 6 === 0 ? brass : titanium);
+    tick.position.set(Math.cos(a) * 0.7, 0.173, Math.sin(a) * 0.7);
+    tick.rotation.y = -a + Math.PI / 2;
+    group.add(tick);
+  }
+
+  // 真實 3x3 開孔旋轉格柵齒輪盤（Cardan Grille Disk，內建 3 個非對稱透光窗孔）
+  const grilleAssembly = new THREE.Group();
+  grilleAssembly.position.y = 0.255;
+
+  const grilleShape = new THREE.Shape();
+  grilleShape.absarc(0, 0, 0.33, 0, Math.PI * 2, false);
+  const holeCenters: [number, number][] = [
+    [-0.145, 0.145],
+    [0.145, 0.0],
+    [0.0, -0.145],
+  ];
+  holeCenters.forEach(([hx, hy]) => {
+    const hole = new THREE.Path();
+    const hs = 0.046;
+    hole.moveTo(hx - hs, hy - hs);
+    hole.lineTo(hx + hs, hy - hs);
+    hole.lineTo(hx + hs, hy + hs);
+    hole.lineTo(hx - hs, hy + hs);
+    hole.closePath();
+    grilleShape.holes.push(hole);
+  });
+  const grilleDiskGeo = new THREE.ExtrudeGeometry(grilleShape, {
+    depth: 0.02,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+    curveSegments: 32,
+  });
+  grilleDiskGeo.center();
+  const grilleDisk = new THREE.Mesh(grilleDiskGeo, darkAlloy);
+  grilleDisk.rotation.x = Math.PI / 2;
+
+  const grilleGear = new THREE.Mesh(createToothedGearGeometry(0.385, 0.34, 36, 0.024, 0.31), brass);
+  grilleGear.rotation.x = Math.PI / 2;
+  grilleAssembly.add(grilleDisk, grilleGear);
+
+  // 格柵盤上方交叉黃金分割刻度線
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0xe6c373, roughness: 0.35, metalness: 0.85 });
+  for (const offset of [-0.072, 0.072]) {
+    const barH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.006, 0.006), hairMat);
+    barH.position.set(0, 0.015, offset);
+    const barV = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.42), hairMat);
+    barV.position.set(offset, 0.015, 0);
+    grilleAssembly.add(barH, barV);
+  }
+  group.add(grilleAssembly);
+
+  // 格柵驅動側邊蝸桿齒輪機構
+  const drivePinion = new THREE.Mesh(createToothedGearGeometry(0.095, 0.072, 14, 0.036, 0.022), brass);
+  drivePinion.rotation.x = Math.PI / 2;
+  drivePinion.position.set(-0.445, 0.255, 0);
+  const driveAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.15, 16), titanium);
+  driveAxle.position.set(-0.445, 0.19, 0);
+  group.add(drivePinion, driveAxle);
+
+  // 底部發光準直透鏡井（向上穿過格柵孔投影）
+  const baseLensWell = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 24), brass);
+  baseLensWell.position.y = 0.18;
+  const baseEmitterGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.015, 24), coreHoloMat);
+  baseEmitterGlow.position.y = 0.196;
+  group.add(baseLensWell, baseEmitterGlow);
+
+  // 三座 120° 二向色分光稜鏡塔＋光束通道
+  const prismHeads: THREE.Group[] = [];
+  const coreY = 0.84;
+  for (let i = 0; i < 3; i += 1) {
+    const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const tower = new THREE.Group();
+    tower.position.set(Math.cos(a) * 0.56, 0.17, Math.sin(a) * 0.56);
+    tower.rotation.y = -a + Math.PI / 2;
+
+    const rail = new THREE.Mesh(createBeveledBoxGeometry(0.14, 0.055, 0.18, 0.01), darkAlloy);
+    rail.position.y = 0.03;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.42, 16), brass);
+    post.position.y = 0.25;
+    const microWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.018, 20), titanium);
+    microWheel.rotation.z = Math.PI / 2;
+    microWheel.position.set(0.055, 0.34, 0);
+
+    const head = new THREE.Group();
+    head.position.set(0, 0.48, 0);
+    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.06, 0.16, 16), darkAlloy);
+    housing.rotation.x = Math.PI / 2 - 0.32;
+    const prism = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 3), prismGlass);
+    prism.rotation.z = Math.PI / 2;
+    prism.position.z = -0.095;
+    const apertureGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.012, 16), coreHoloMat);
+    apertureGlow.rotation.x = Math.PI / 2 - 0.32;
+    apertureGlow.position.set(0, 0.025, -0.085);
+
+    const rayBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.052, 0.54, 12, 1, true),
+      beamMat,
+    );
+    rayBeam.rotation.x = Math.PI / 2 - 0.34;
+    rayBeam.position.set(0, 0.11, -0.32);
+
+    head.add(housing, prism, apertureGlow, rayBeam);
+    prismHeads.push(head);
+    tower.add(rail, post, microWheel, head);
+    group.add(tower);
+  }
+
+  // 雙側弧形黃銅支柱＋正交雙軸平衡環系統（Gimbal Rings）
+  for (const sx of [-1, 1]) {
+    const arcCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.64, 0.18, 0),
+      new THREE.Vector3(sx * 0.58, 0.66, 0),
+      new THREE.Vector3(sx * 0.46, coreY, 0),
+    ]);
+    const strut = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 24, 0.024, 12, false), brass);
+    strut.castShadow = true;
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), titanium);
+    joint.position.set(sx * 0.46, coreY, 0);
+    group.add(strut, joint);
+  }
+
+  const outerGimbal = new THREE.Group();
+  outerGimbal.position.y = coreY;
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.019, 14, 56), brass);
+  outerGimbal.add(outerRing);
+
+  const innerGimbal = new THREE.Group();
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.015, 14, 48), titanium);
+  innerRing.rotation.x = Math.PI / 2;
+  innerGimbal.add(innerRing);
+  outerGimbal.add(innerGimbal);
+  group.add(outerGimbal);
+
+  // 中央懸浮八面體全息結晶＋相位莫列干擾雙環＋頂端聚光稜鏡錐
+  const holoCore = new THREE.Group();
+  holoCore.position.y = coreY;
+  const innerOcta = new THREE.Mesh(new THREE.OctahedronGeometry(0.165, 0), coreHoloMat);
+  const wireShell = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.245, 1),
+    new THREE.MeshStandardMaterial({
+      color: accent,
+      emissive: accent,
+      emissiveIntensity: 0.65,
+      wireframe: true,
+      roughness: 0.2,
+      metalness: 0.85,
+    }),
+  );
+  const moireRingA = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.008, 10, 48), coreHoloMat);
+  const moireRingB = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.008, 10, 48), coreHoloMat);
+  moireRingB.rotation.x = Math.PI / 3;
+  moireRingB.rotation.y = Math.PI / 4;
+  holoCore.add(innerOcta, wireShell, moireRingA, moireRingB);
+  group.add(holoCore);
+
+  // 垂直穿透旋轉格柵的投影光束柱與頂部折射透鏡
+  const centralColumnBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.09, 0.94, 24, 1, true),
+    beamMat,
+  );
+  centralColumnBeam.position.y = 0.66;
+  group.add(centralColumnBeam);
+
+  const fresnelCollar = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.02, 12, 32), brass);
+  fresnelCollar.rotation.x = Math.PI / 2;
+  fresnelCollar.position.y = 1.25;
+  const fresnelLens = new THREE.Mesh(new THREE.SphereGeometry(0.185, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.48), prismGlass);
+  fresnelLens.rotation.x = Math.PI;
+  fresnelLens.position.y = 1.26;
+  group.add(fresnelCollar, fresnelLens);
+
+  let pulse = 0;
+  let boost = 0;
+  let grilleAngle = 0;
+  let targetGrilleAngle = 0;
+
+  return {
+    group,
+    triggerKeystroke(charIndex: number) {
+      pulse = 1;
+      boost = 2.8 + (charIndex % 4) * 0.35;
+      targetGrilleAngle += Math.PI / 2;
+    },
+    update(dt: number, elapsed: number) {
+      if (pulse > 0) pulse = Math.max(0, pulse - dt * 2.5);
+      if (boost > 0) boost = Math.max(0, boost - dt * 3.0);
+
+      // 平滑步進旋轉卡當格柵盤（每次擊鍵 90 度分度）
+      grilleAngle += (targetGrilleAngle - grilleAngle) * Math.min(1, dt * 11);
+      grilleAssembly.rotation.y = grilleAngle;
+      drivePinion.rotation.z = -grilleAngle * 3.6;
+
+      const mul = 1 + boost;
+      outerGimbal.rotation.y += dt * 0.55 * mul;
+      outerGimbal.rotation.x = Math.sin(elapsed * 0.8) * 0.22;
+      innerGimbal.rotation.z -= dt * 0.85 * mul;
+
+      holoCore.position.y = coreY + Math.sin(elapsed * 2.4) * 0.03;
+      innerOcta.rotation.y += dt * 1.15 * mul;
+      innerOcta.rotation.x += dt * 0.55 * mul;
+      wireShell.rotation.y -= dt * 0.72 * mul;
+      moireRingA.rotation.z += dt * 1.4 * mul;
+      moireRingB.rotation.y -= dt * 1.25 * mul;
+
+      prismHeads.forEach((head, idx) => {
+        head.rotation.x = Math.sin(elapsed * 1.8 + idx * 2.1) * 0.05;
+      });
+
+      coreHoloMat.emissiveIntensity = 1.05 + Math.sin(elapsed * 4.2) * 0.24 + pulse * 1.5;
+      beamMat.opacity = 0.3 + Math.sin(elapsed * 5.2) * 0.1 + pulse * 0.35;
     },
   };
 }
@@ -2401,8 +2950,17 @@ export function buildHallExhibits(hallFloor: number, wallColor: number, accent: 
     group.add(mon);
   }
 
-  // 大展廳遠端八章星象進度徽記（支援 Chapter 1–8）
-  for (let ch = 1; ch <= 8; ch += 1) {
+  // 大展廳遠端低矮黑曜石浮雕欄牆與九章星象進度徽記（支援 Chapter 1–9，零懸空穿幫）
+  const friezeBase = new THREE.Mesh(
+    new THREE.BoxGeometry(9.6, 0.56, 0.24),
+    darkMetalMat(0x161b26, 0.68, 0.22),
+  );
+  friezeBase.position.set(0, hallFloor + 0.44, 14.88);
+  const friezeCap = new THREE.Mesh(new THREE.BoxGeometry(9.76, 0.06, 0.3), brass);
+  friezeCap.position.set(0, hallFloor + 0.74, 14.88);
+  group.add(friezeBase, friezeCap);
+
+  for (let ch = 1; ch <= 9; ch += 1) {
     const isCurrent = ch === activeChapter;
     const emblemMat = new THREE.MeshStandardMaterial({
       color: isCurrent ? accent : 0x6f6755,
@@ -2411,8 +2969,8 @@ export function buildHallExhibits(hallFloor: number, wallColor: number, accent: 
       roughness: 0.3,
       metalness: 0.8,
     });
-    const med = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.038, 16, 40), emblemMat);
-    med.position.set((ch - 4.5) * 1.08, hallFloor + 2.25, 15.2);
+    const med = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.032, 16, 40), emblemMat);
+    med.position.set((ch - 5) * 1.02, hallFloor + 0.45, 14.74);
     group.add(med);
   }
 
@@ -2440,6 +2998,201 @@ export function buildHallExhibits(hallFloor: number, wallColor: number, accent: 
     const rope = new THREE.Mesh(new THREE.TubeGeometry(ropeCurve, 28, 0.025, 14, false), velvetMat);
     group.add(rope);
   }
+
+  return group;
+}
+
+// ============================================================================
+// 8. 展間角落玻璃典藏展示櫃（高細緻博物館文物陳列，零額外點光源）
+// ============================================================================
+
+export function buildRoomCornerVitrine(accent: number, variant = 0): THREE.Group {
+  const group = new THREE.Group();
+  const walnut = woodMat(0x2d1a10, 0.54, 0.12);
+  const brass = brassMat(0xd4a448, 0.28, 0.85);
+  const darkMetal = darkMetalMat(0x1b2029, 0.42, 0.72);
+  const velvet = new THREE.MeshStandardMaterial({ color: 0x3b1219, roughness: 0.92 });
+  const glass = glassLensMat(0xdcf2ff, 0.16);
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: accent,
+    emissive: accent,
+    emissiveIntensity: 0.95,
+    roughness: 0.25,
+    metalness: 0.55,
+  });
+
+  // 雕花胡桃木底座櫥櫃
+  const plinth = new THREE.Mesh(createBeveledBoxGeometry(0.62, 0.12, 0.62, 0.016), walnut);
+  plinth.position.y = 0.06;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+
+  const cabinetBody = new THREE.Mesh(createBeveledBoxGeometry(0.54, 0.78, 0.54, 0.014), walnut);
+  cabinetBody.position.y = 0.51;
+  cabinetBody.castShadow = true;
+
+  const deck = new THREE.Mesh(createBeveledBoxGeometry(0.6, 0.06, 0.6, 0.012), brass);
+  deck.position.y = 0.92;
+  deck.castShadow = true;
+
+  const cushion = new THREE.Mesh(createBeveledBoxGeometry(0.42, 0.035, 0.42, 0.01), velvet);
+  cushion.position.y = 0.965;
+
+  // 正面嵌入式銅框名牌與雙把手鈕
+  const plaque = new THREE.Mesh(createBeveledBoxGeometry(0.24, 0.09, 0.016, 0.004), brass);
+  plaque.position.set(0, 0.62, 0.275);
+  for (const sx of [-0.1, 0.1]) {
+    const pull = new THREE.Mesh(new THREE.SphereGeometry(0.016, 12, 10), brass);
+    pull.position.set(sx, 0.42, 0.282);
+    group.add(pull);
+  }
+  group.add(plinth, cabinetBody, deck, cushion, plaque);
+
+  // 上方四季銅柱透明玻璃罩與階梯簷蓋
+  for (const sx of [-0.24, 0.24]) {
+    for (const sz of [-0.24, 0.24]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.74, 12), brass);
+      post.position.set(sx, 1.32, sz);
+      group.add(post);
+    }
+  }
+  const glassBox = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.72, 0.48), glass);
+  glassBox.position.y = 1.32;
+  const topCornice = new THREE.Mesh(createBeveledBoxGeometry(0.58, 0.06, 0.58, 0.014), brass);
+  topCornice.position.y = 1.71;
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 12), glowMat);
+  finial.position.y = 1.775;
+  group.add(glassBox, topCornice, finial);
+
+  // 展品切換（依據房間索引循環三類古物標本）
+  const artifact = new THREE.Group();
+  artifact.position.y = 1.02;
+  const mode = Math.abs(variant) % 3;
+  if (mode === 0) {
+    // 迷你天球儀與黃銅子午環
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.14, 16), brass);
+    stand.position.y = 0.07;
+    const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 1), darkMetal);
+    sphere.position.y = 0.26;
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.01, 10, 32), brass);
+    ringA.position.y = 0.26;
+    ringA.rotation.x = 0.5;
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.008, 10, 32), glowMat);
+    ringB.position.y = 0.26;
+    ringB.rotation.y = 0.7;
+    artifact.add(stand, sphere, ringA, ringB);
+  } else if (mode === 1) {
+    // 古典羅馬密碼圓筒與單片放大鏡座
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.03, 20), brass);
+    base.position.y = 0.015;
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.24, 18), darkMetal);
+    drum.position.y = 0.16;
+    for (let r = 0; r < 4; r += 1) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.008, 8, 24), brass);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.08 + r * 0.054;
+      artifact.add(band);
+    }
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), glowMat);
+    core.position.y = 0.33;
+    artifact.add(base, drum, core);
+  } else {
+    // 微縮楔形泥板方碑＋黃銅規尺
+    const stele = new THREE.Mesh(createBeveledBoxGeometry(0.2, 0.3, 0.06, 0.012), new THREE.MeshStandardMaterial({ color: 0x3b352d, roughness: 0.78, metalness: 0.18 }));
+    stele.position.set(0, 0.17, 0);
+    stele.rotation.x = -0.15;
+    const seal = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 8, 20), glowMat);
+    seal.position.set(0, 0.22, 0.032);
+    const caliperA = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.22, 0.01), brass);
+    caliperA.position.set(0.11, 0.11, 0.04);
+    caliperA.rotation.z = 0.24;
+    artifact.add(stele, seal, caliperA);
+  }
+  group.add(artifact);
+  return group;
+}
+
+// ============================================================================
+// 9. 工作桌兩側館長典藏道具組（左：復古銀行家黃銅閱讀燈＋皮革筆記；右：懷錶＋火漆捲軸）
+// ============================================================================
+
+export function buildDeskCuratorProps(accent: number): THREE.Group {
+  const group = new THREE.Group();
+  const brass = brassMat(0xcfa049, 0.26, 0.85);
+  const emeraldGlass = new THREE.MeshStandardMaterial({
+    color: 0x165e46,
+    emissive: 0x0a3d2b,
+    emissiveIntensity: 0.55,
+    roughness: 0.16,
+    metalness: 0.18,
+  });
+  const warmBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffe6a6,
+    emissive: 0xffd27a,
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x3f1d18, roughness: 0.65, metalness: 0.08 });
+  const parchmentMat = new THREE.MeshStandardMaterial({ color: 0xdcc8a0, roughness: 0.82, metalness: 0.04 });
+  const waxMat = new THREE.MeshStandardMaterial({
+    color: accent,
+    emissive: accent,
+    emissiveIntensity: 0.38,
+    roughness: 0.35,
+  });
+
+  // 左後方角落：館長黃銅閱讀燈＋密碼筆記本＋鋼筆
+  const lampGroup = new THREE.Group();
+  lampGroup.position.set(-1.18, 0, -0.34);
+  const lampFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.098, 0.032, 20), brass);
+  lampFoot.position.y = 0.016;
+  const neckCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.03, 0),
+    new THREE.Vector3(-0.04, 0.24, -0.02),
+    new THREE.Vector3(0.06, 0.41, 0.04),
+  ]);
+  const lampNeck = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 16, 0.012, 10, false), brass);
+  const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.095, 0.14, 16, 1, false, 0, Math.PI), emeraldGlass);
+  cowl.rotation.set(0.35, 0.4, Math.PI / 2);
+  cowl.position.set(0.08, 0.41, 0.06);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), warmBulbMat);
+  bulb.position.set(0.08, 0.39, 0.06);
+  lampGroup.add(lampFoot, lampNeck, cowl, bulb);
+
+  const notebook = new THREE.Mesh(createBeveledBoxGeometry(0.24, 0.026, 0.3, 0.008), leatherMat);
+  notebook.position.set(-1.08, 0.013, 0.12);
+  notebook.rotation.y = 0.22;
+  const pageTrim = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.02, 0.27), parchmentMat);
+  pageTrim.position.set(-1.076, 0.014, 0.12);
+  pageTrim.rotation.y = 0.22;
+  const fountainPen = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.006, 0.18, 10), brass);
+  fountainPen.rotation.set(Math.PI / 2, 0.45, 0);
+  fountainPen.position.set(-1.02, 0.032, 0.13);
+  group.add(lampGroup, notebook, pageTrim, fountainPen);
+
+  // 右後方角落：銅座懷錶立架＋火漆羊皮紙密碼捲軸
+  const watchGroup = new THREE.Group();
+  watchGroup.position.set(1.16, 0, -0.32);
+  watchGroup.rotation.y = -0.35;
+  const standFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.024, 18), brass);
+  standFoot.position.y = 0.012;
+  const standStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.16, 10), brass);
+  standStem.position.y = 0.09;
+  const watchCase = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.02, 24), brass);
+  watchCase.rotation.x = Math.PI / 2 - 0.25;
+  watchCase.position.set(0, 0.145, 0.012);
+  const watchFace = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.006, 20), parchmentMat);
+  watchFace.rotation.x = Math.PI / 2 - 0.25;
+  watchFace.position.set(0, 0.148, 0.022);
+  watchGroup.add(standFoot, standStem, watchCase, watchFace);
+
+  const scrollTube = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.28, 16), parchmentMat);
+  scrollTube.rotation.set(0.24, 0, Math.PI / 2);
+  scrollTube.position.set(1.08, 0.036, 0.16);
+  const ribbon = new THREE.Mesh(new THREE.TorusGeometry(0.039, 0.008, 10, 20), waxMat);
+  ribbon.rotation.set(0, Math.PI / 2, 0.24);
+  ribbon.position.set(1.08, 0.036, 0.16);
+  group.add(watchGroup, scrollTube, ribbon);
 
   return group;
 }

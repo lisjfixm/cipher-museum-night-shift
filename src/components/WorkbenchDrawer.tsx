@@ -1,12 +1,14 @@
-// 側滑式互動密碼學工作台 v4（v2.0.0）：
+// 側滑式互動密碼學工作台 v5（v2.1.0）：
 // 整合自動重合指數（IC）診斷器、凱薩、單表替換、摩斯、多表／轉輪、算術／位元、
 // 幾何／方陣（Tap Code / Columnar / Playfair / Bifid）、電傳流密碼（Autokey / Baudot）、
-// 矩陣／數論（Nihilist / Hill 2×2 / RSA）、複合解密流水線（Multi-Stage Pipeline）與夜班筆記。
+// 矩陣／數論（Nihilist / Hill 2×2 / RSA）、全息光學／旋轉格柵（Grille / Four-Square / ADFGX）、
+// 複合解密流水線（Multi-Stage Pipeline）與夜班筆記。
 
 import { useEffect, useMemo, useState } from 'react';
 import type { PuzzleLevel } from '../game/types';
 import {
   a1z26Decrypt,
+  adfgxDecrypt,
   affineDecrypt,
   ALPHABET,
   analyzeCiphertext,
@@ -16,10 +18,16 @@ import {
   baudotDecrypt,
   bifidDecrypt,
   caesarDecrypt,
+  caesarEncrypt,
   columnarDecrypt,
+  DEFAULT_GRILLE_HOLES,
+  fourSquareDecrypt,
+  getGrilleRotationSteps,
+  grilleDecrypt,
   hexXorDecrypt,
   hillDecrypt,
   hillInverseMatrix,
+  isValidGrilleHoles,
   letterFrequency,
   MORSE_MAP,
   nihilistDecrypt,
@@ -30,8 +38,10 @@ import {
   tapCodeDecrypt,
   toyRsaDecrypt,
   vigenereDecrypt,
+  type GrilleCoord,
 } from '../game/crypto/cipher';
 import { buildFiveByFiveSquare } from '../game/data/toolData';
+import { parseGrilleKey } from '../game/data/workshop';
 import { sfx } from '../game/audio/sfx';
 import { Icon } from './Icons';
 
@@ -44,6 +54,7 @@ type WorkbenchTab =
   | 'geo'
   | 'stream'
   | 'quantum'
+  | 'optic'
   | 'pipeline'
   | 'notes';
 
@@ -61,6 +72,9 @@ type PipelineOp =
   | 'caesar'
   | 'atbash'
   | 'tapcode'
+  | 'grille'
+  | 'fourSquare'
+  | 'adfgx'
   | 'reverse';
 
 interface PipelineStage {
@@ -90,18 +104,21 @@ const TAP_CODE_ROWS: readonly (readonly string[])[] = [
 
 const PIPELINE_OP_LABELS: { op: PipelineOp; label: string; placeholder: string }[] = [
   { op: 'none', label: '（不執行此步驟）', placeholder: '' },
-  { op: 'columnar', label: '欄式換位還原 (密鑰)', placeholder: '例如 WAR / SKY' },
+  { op: 'columnar', label: '欄式換位還原 (密鑰)', placeholder: '例如 WAR / BEAM' },
   { op: 'rail2', label: '2 軌柵欄換位還原', placeholder: '無須參數' },
   { op: 'rail3', label: '3 軌柵欄換位還原', placeholder: '無須參數' },
-  { op: 'vigenere', label: '維吉尼亞解密 (密鑰)', placeholder: '例如 COLD / SIGMA' },
+  { op: 'vigenere', label: '維吉尼亞解密 (密鑰)', placeholder: '例如 COLD / LENS' },
   { op: 'autokey', label: 'Autokey 自動密鑰 (前導詞)', placeholder: '例如 KEY / WIRE' },
   { op: 'bifid', label: '比菲德二分解密 (方陣密鑰)', placeholder: '留空表標準，或如 CROWN' },
   { op: 'playfair', label: '普萊費爾解密 (方陣密鑰)', placeholder: '例如 ORBIT' },
   { op: 'hill', label: 'Hill 2×2 解密 (a,b,c,d)', placeholder: '例如 3,3,2,5' },
   { op: 'xor', label: 'Hex XOR 解密 (十六進位)', placeholder: '例如 2A 或 20' },
-  { op: 'caesar', label: '凱薩位移 (輸入偏移量)', placeholder: '例如 3 或 -4' },
+  { op: 'caesar', label: '凱薩解密 (逆移 n，+n 為正移)', placeholder: '例如 -4 或 5' },
   { op: 'atbash', label: 'Atbash 鏡像反射 (A↔Z)', placeholder: '無須參數' },
   { op: 'tapcode', label: '5×5 敲擊碼解碼', placeholder: '無須參數' },
+  { op: 'grille', label: '3×3 旋轉格柵還原 (孔座標)', placeholder: '例如 0,0;0,1' },
+  { op: 'fourSquare', label: 'Four-Square 雙鑰 (k1,k2)', placeholder: '例如 OPTIC,LASER' },
+  { op: 'adfgx', label: 'ADFGX 雙階還原 (方陣,欄鑰)', placeholder: '例如 CROWN,RAY' },
   { op: 'reverse', label: '鏡像反轉字串順序', placeholder: '無須參數' },
 ];
 
@@ -170,13 +187,24 @@ function runPipelineStage(input: string, stage: PipelineStage): string {
       return hexXorDecrypt(input, byte);
     }
     case 'caesar': {
-      const s = Number(stage.param) || 0;
-      return caesarDecrypt(input, Math.abs(s));
+      const trimmed = stage.param.trim();
+      const s = Number(trimmed) || 0;
+      return trimmed.startsWith('+') ? caesarEncrypt(input, s) : caesarDecrypt(input, Math.abs(s));
     }
     case 'atbash':
       return atbashTransform(input);
     case 'tapcode':
       return tapCodeDecodeLocal(input);
+    case 'grille':
+      return grilleDecrypt(input, parseGrilleKey(stage.param));
+    case 'fourSquare': {
+      const parts = stage.param.split(/[,;|/\s]+/).filter(Boolean);
+      return fourSquareDecrypt(input, parts[0] || 'OPTIC', parts[1] || 'LASER');
+    }
+    case 'adfgx': {
+      const parts = stage.param.split(/[,;|/\s]+/).filter(Boolean);
+      return adfgxDecrypt(input, parts[0] || 'CROWN', parts[1] || 'RAY');
+    }
     case 'reverse':
       return input.split('').reverse().join('');
     default:
@@ -218,6 +246,12 @@ function parseStepsToStages(rawSteps: unknown): PipelineStage[] {
         return { op: 'atbash', param: '' };
       case 'tapcode':
         return { op: 'tapcode', param: '' };
+      case 'grille':
+        return { op: 'grille', param: arg };
+      case 'fourSquare':
+        return { op: 'fourSquare', param: arg };
+      case 'adfgx':
+        return { op: 'adfgx', param: arg };
       case 'reverse':
         return { op: 'reverse', param: '' };
       default:
@@ -226,8 +260,40 @@ function parseStepsToStages(rawSteps: unknown): PipelineStage[] {
   });
 }
 
+function resolveHolesFromPayload(payload?: Record<string, unknown>): readonly [GrilleCoord, GrilleCoord] {
+  const raw = payload?.holes;
+  if (
+    Array.isArray(raw) &&
+    raw.length >= 2 &&
+    Array.isArray(raw[0]) &&
+    Array.isArray(raw[1])
+  ) {
+    const candidate: GrilleCoord[] = [
+      [Number(raw[0][0]) || 0, Number(raw[0][1]) || 0],
+      [Number(raw[1][0]) || 0, Number(raw[1][1]) || 0],
+    ];
+    if (isValidGrilleHoles(candidate)) return [candidate[0], candidate[1]];
+  }
+  return DEFAULT_GRILLE_HOLES;
+}
+
+function resolveXorHexFromLevel(level: PuzzleLevel): string {
+  const raw = level.payload?.xorKey ?? level.payload?.key;
+  const num = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 16);
+  const safe = Number.isNaN(num) ? 0x20 : num & 0xff;
+  return safe.toString(16).toUpperCase().padStart(2, '0');
+}
+
 function defaultTabForLevel(level: PuzzleLevel): WorkbenchTab {
   if (level.toolWall?.kind === 'composite' || level.payload?.algo === 'composite') return 'pipeline';
+  if (
+    level.toolWall?.kind === 'grille' ||
+    level.toolWall?.kind === 'fourSquare' ||
+    level.toolWall?.kind === 'adfgx' ||
+    level.chapter === 9
+  ) {
+    return 'optic';
+  }
   if (level.toolWall?.kind === 'morse') return 'morse';
   if (level.toolWall?.kind === 'autokey' || level.toolWall?.kind === 'baudot') return 'stream';
   if (
@@ -272,10 +338,7 @@ export function WorkbenchDrawer({
   const [r2, setR2] = useState(() => Number(level.payload?.r2 ?? 1));
   const [affineA, setAffineA] = useState(() => Number(level.payload?.a ?? 5));
   const [affineB, setAffineB] = useState(() => Number(level.payload?.b ?? 8));
-  const [xorKeyHex, setXorKeyHex] = useState(() => {
-    const k = Number(level.payload?.xorKey ?? 0x20);
-    return k.toString(16).toUpperCase().padStart(2, '0');
-  });
+  const [xorKeyHex, setXorKeyHex] = useState(() => resolveXorHexFromLevel(level));
   const [tapInput, setTapInput] = useState(() => level.ciphertext ?? '');
   const [colKey, setColKey] = useState(() => String(level.payload?.columnarKey ?? level.payload?.key ?? 'STAR'));
   const [colInput, setColInput] = useState(() => level.ciphertext ?? '');
@@ -302,6 +365,18 @@ export function WorkbenchDrawer({
   const [rsaN, setRsaN] = useState(() => Number(level.payload?.n ?? 33));
   const [rsaInput, setRsaInput] = useState(() => level.ciphertext ?? '');
 
+  // 第 9 章全息光學／旋轉格柵／四方／ADFGX 狀態
+  const [grilleHoles, setGrilleHoles] = useState<readonly [GrilleCoord, GrilleCoord]>(() =>
+    resolveHolesFromPayload(level.payload),
+  );
+  const [grilleInput, setGrilleInput] = useState(() => level.ciphertext ?? '');
+  const [fsKey1, setFsKey1] = useState(() => String(level.payload?.key1 ?? 'OPTIC'));
+  const [fsKey2, setFsKey2] = useState(() => String(level.payload?.key2 ?? 'LASER'));
+  const [fsInput, setFsInput] = useState(() => level.ciphertext ?? '');
+  const [adfgxPolyKey, setAdfgxPolyKey] = useState(() => String(level.payload?.polyKey ?? 'CROWN'));
+  const [adfgxColKey, setAdfgxColKey] = useState(() => String(level.payload?.colKey ?? 'RAY'));
+  const [adfgxInput, setAdfgxInput] = useState(() => level.ciphertext ?? '');
+
   // 複合解密流水線狀態
   const [pipeInput, setPipeInput] = useState(() => level.ciphertext ?? '');
   const [pipeStages, setPipeStages] = useState<PipelineStage[]>(() => parseStepsToStages(level.payload?.steps));
@@ -317,7 +392,7 @@ export function WorkbenchDrawer({
     setR2(Number(level.payload?.r2 ?? 1));
     setAffineA(Number(level.payload?.a ?? 5));
     setAffineB(Number(level.payload?.b ?? 8));
-    setXorKeyHex(Number(level.payload?.xorKey ?? 0x20).toString(16).toUpperCase().padStart(2, '0'));
+    setXorKeyHex(resolveXorHexFromLevel(level));
     setTapInput(level.ciphertext ?? '');
     setColKey(String(level.payload?.columnarKey ?? level.payload?.key ?? 'STAR'));
     setColInput(level.ciphertext ?? '');
@@ -337,6 +412,14 @@ export function WorkbenchDrawer({
     setRsaD(Number(level.payload?.d ?? 7));
     setRsaN(Number(level.payload?.n ?? 33));
     setRsaInput(level.ciphertext ?? '');
+    setGrilleHoles(resolveHolesFromPayload(level.payload));
+    setGrilleInput(level.ciphertext ?? '');
+    setFsKey1(String(level.payload?.key1 ?? 'OPTIC'));
+    setFsKey2(String(level.payload?.key2 ?? 'LASER'));
+    setFsInput(level.ciphertext ?? '');
+    setAdfgxPolyKey(String(level.payload?.polyKey ?? 'CROWN'));
+    setAdfgxColKey(String(level.payload?.colKey ?? 'RAY'));
+    setAdfgxInput(level.ciphertext ?? '');
     setPipeInput(level.ciphertext ?? '');
     setPipeStages(parseStepsToStages(level.payload?.steps));
     setShowDiagnosis(false);
@@ -350,6 +433,7 @@ export function WorkbenchDrawer({
     }
   }, [level]);
 
+  const recommendedTab = useMemo(() => defaultTabForLevel(level), [level]);
   const cipherText = level.ciphertext ?? '';
   const targetCipher = String(level.payload?.targetCipher ?? cipherText);
 
@@ -419,6 +503,43 @@ export function WorkbenchDrawer({
   const hillOut = useMemo(() => (hillInput && hillInv ? hillDecrypt(hillInput, hillMat) : ''), [hillInput, hillMat, hillInv]);
   const rsaOut = useMemo(() => (rsaInput ? toyRsaDecrypt(rsaInput, rsaD, rsaN) : ''), [rsaInput, rsaD, rsaN]);
 
+  const grilleValid = useMemo(() => isValidGrilleHoles(grilleHoles), [grilleHoles]);
+  const grilleSteps = useMemo(() => getGrilleRotationSteps(grilleHoles), [grilleHoles]);
+  const grilleOut = useMemo(
+    () => (grilleInput && grilleValid ? grilleDecrypt(grilleInput, grilleHoles) : ''),
+    [grilleInput, grilleHoles, grilleValid],
+  );
+  const fourSquareOut = useMemo(
+    () => (fsInput ? fourSquareDecrypt(fsInput, fsKey1 || 'OPTIC', fsKey2 || 'LASER') : ''),
+    [fsInput, fsKey1, fsKey2],
+  );
+  const adfgxOut = useMemo(
+    () => (adfgxInput ? adfgxDecrypt(adfgxInput, adfgxPolyKey || 'CROWN', adfgxColKey || 'RAY') : ''),
+    [adfgxInput, adfgxPolyKey, adfgxColKey],
+  );
+
+  const toggleGrilleCell = (r: number, c: number) => {
+    if (r === 1 && c === 1) return;
+    sfx.click();
+    const existsIdx = grilleHoles.findIndex(([hr, hc]) => hr === r && hc === c);
+    if (existsIdx >= 0) return;
+    const candidate: GrilleCoord[] = [grilleHoles[1], [r, c]];
+    if (isValidGrilleHoles(candidate)) {
+      setGrilleHoles([candidate[0], candidate[1]]);
+    } else {
+      const alt: GrilleCoord[] = [grilleHoles[0], [r, c]];
+      if (isValidGrilleHoles(alt)) {
+        setGrilleHoles([alt[0], alt[1]]);
+      } else {
+        // 自動尋找對應正交軌道配對一孔
+        const fallback: GrilleCoord = (r === 0 && c === 0) || (r === 0 && c === 2) || (r === 2 && c === 0) || (r === 2 && c === 2)
+          ? [1, 2]
+          : [0, 0];
+        setGrilleHoles([[r, c], fallback]);
+      }
+    }
+  };
+
   const pipeResults = useMemo(() => {
     const out1 = runPipelineStage(pipeInput, pipeStages[0]);
     const out2 = runPipelineStage(out1, pipeStages[1]);
@@ -437,7 +558,7 @@ export function WorkbenchDrawer({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="sliders" size={18} style={{ color: 'var(--brass-bright)' }} />
           <div>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>密碼學工作台 v4</div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>密碼學工作台 v5</div>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>
               {level.id} {level.title}
             </div>
@@ -484,36 +605,32 @@ export function WorkbenchDrawer({
         )}
 
         <div className="cm-tabs">
-          <button className={`cm-tab ${tab === 'caesar' ? 'active' : ''}`} onClick={() => setTab('caesar')}>
-            <Icon name="compass" size={13} /> 凱薩
-          </button>
-          <button className={`cm-tab ${tab === 'sub' ? 'active' : ''}`} onClick={() => setTab('sub')}>
-            <Icon name="grid" size={13} /> 替換板
-          </button>
-          <button className={`cm-tab ${tab === 'morse' ? 'active' : ''}`} onClick={() => setTab('morse')}>
-            <Icon name="wave" size={13} /> 摩斯
-          </button>
-          <button className={`cm-tab ${tab === 'modern' ? 'active' : ''}`} onClick={() => setTab('modern')}>
-            <Icon name="gear" size={13} /> 多表／轉輪
-          </button>
-          <button className={`cm-tab ${tab === 'vault' ? 'active' : ''}`} onClick={() => setTab('vault')}>
-            <Icon name="vault" size={13} /> 算術／位元
-          </button>
-          <button className={`cm-tab ${tab === 'geo' ? 'active' : ''}`} onClick={() => setTab('geo')}>
-            <Icon name="observatory" size={13} /> 幾何／方陣
-          </button>
-          <button className={`cm-tab ${tab === 'stream' ? 'active' : ''}`} onClick={() => setTab('stream')}>
-            <Icon name="teletype" size={13} /> 電傳／流密碼
-          </button>
-          <button className={`cm-tab ${tab === 'quantum' ? 'active' : ''}`} onClick={() => setTab('quantum')}>
-            <Icon name="quantum" size={13} /> 矩陣／數論
-          </button>
-          <button className={`cm-tab ${tab === 'pipeline' ? 'active' : ''}`} onClick={() => setTab('pipeline')}>
-            <Icon name="layers" size={13} /> 複合流水線
-          </button>
-          <button className={`cm-tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>
-            <Icon name="pen" size={13} /> 筆記
-          </button>
+          {(
+            [
+              { id: 'caesar', label: '凱薩', icon: 'compass' },
+              { id: 'sub', label: '替換板', icon: 'grid' },
+              { id: 'morse', label: '摩斯', icon: 'wave' },
+              { id: 'modern', label: '多表／轉輪', icon: 'gear' },
+              { id: 'vault', label: '算術／位元', icon: 'vault' },
+              { id: 'geo', label: '幾何／方陣', icon: 'observatory' },
+              { id: 'stream', label: '電傳／流密碼', icon: 'teletype' },
+              { id: 'quantum', label: '矩陣／數論', icon: 'quantum' },
+              { id: 'optic', label: '全息／格柵', icon: 'hologram' },
+              { id: 'pipeline', label: '複合流水線', icon: 'layers' },
+              { id: 'notes', label: '筆記', icon: 'pen' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              className={`cm-tab ${tab === t.id ? 'active' : ''}`}
+              onClick={() => setTab(t.id)}
+              title={recommendedTab === t.id ? '系統推薦此關卡使用此分頁' : undefined}
+            >
+              <Icon name={t.icon} size={13} />
+              <span>{t.label}</span>
+              {recommendedTab === t.id && <span className="cm-rec-dot" aria-label="推薦" />}
+            </button>
+          ))}
         </div>
 
         {/* 1. 凱薩拉桿 */}
@@ -1213,6 +1330,188 @@ export function WorkbenchDrawer({
                 placeholder="輸入模冪密文數列（如 08 21 08 27 29）"
               />
               <div className="cm-geo-output cm-mono">{rsaOut || '（等待數論密文）'}</div>
+            </div>
+          </div>
+        )}
+
+        {/* 8B. 第 9 章：全息光學／旋轉格柵／四方／ADFGX 解算器 */}
+        {tab === 'optic' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Cardan Turning Grille */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#22d3ee' }}>
+                  卡丹 3×3 旋轉格柵模擬器
+                </span>
+                {grilleOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(grilleOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>孔位預設：</span>
+                {(
+                  [
+                    { label: '(1,1)&(2,3)', holes: [[0, 0], [1, 2]] as readonly [GrilleCoord, GrilleCoord] },
+                    { label: '(1,3)&(2,1)', holes: [[0, 2], [1, 0]] as readonly [GrilleCoord, GrilleCoord] },
+                    { label: '(1,1)&(1,2)', holes: [[0, 0], [0, 1]] as readonly [GrilleCoord, GrilleCoord] },
+                  ]
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`cm-tab ${
+                      grilleHoles[0][0] === preset.holes[0][0] &&
+                      grilleHoles[0][1] === preset.holes[0][1] &&
+                      grilleHoles[1][0] === preset.holes[1][0] &&
+                      grilleHoles[1][1] === preset.holes[1][1]
+                        ? 'active'
+                        : ''
+                    }`}
+                    onClick={() => {
+                      sfx.click();
+                      setGrilleHoles(preset.holes);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 44px)', gap: 5, justifyContent: 'center', margin: '4px 0' }}>
+                {[0, 1, 2].map((r) =>
+                  [0, 1, 2].map((c) => {
+                    const isCenter = r === 1 && c === 1;
+                    const isHole = grilleHoles.some(([hr, hc]) => hr === r && hc === c);
+                    const cleanGrid = grilleInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                    const gridCh = isCenter ? 'AXIS' : (cleanGrid[r * 3 + c] ?? `${r + 1},${c + 1}`);
+                    return (
+                      <button
+                        key={`${r}-${c}`}
+                        type="button"
+                        disabled={isCenter}
+                        onClick={() => toggleGrilleCell(r, c)}
+                        className="cm-tap-cell cm-mono"
+                        style={{
+                          minHeight: 40,
+                          background: isCenter
+                            ? 'rgba(217,164,65,0.16)'
+                            : isHole
+                              ? 'rgba(34,211,238,0.28)'
+                              : undefined,
+                          borderColor: isCenter ? '#d9a441' : isHole ? '#22d3ee' : undefined,
+                          color: isCenter ? '#f5d27a' : isHole ? '#ecfeff' : 'var(--muted)',
+                        }}
+                      >
+                        <strong>{gridCh}</strong>
+                      </button>
+                    );
+                  }),
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: grilleValid ? '#67e8f9' : 'var(--danger)' }}>
+                <span>{grilleValid ? '非重疊四轉軌道驗證通過' : '孔位旋轉重疊，請重選對偶孔'}</span>
+                <span className="cm-mono">
+                  {grilleSteps.map((p, idx) => `${idx * 90}°:[${p[0][0] + 1},${p[0][1] + 1}&${p[1][0] + 1},${p[1][1] + 1}]`).join(' ')}
+                </span>
+              </div>
+
+              <input
+                className="cm-input cm-mono"
+                value={grilleInput}
+                onChange={(e) => setGrilleInput(e.target.value.toUpperCase())}
+                placeholder="輸入 3×3 九宮密文（如 HOL XGX RAM）"
+              />
+              <div className="cm-geo-output cm-mono">{grilleOut || '（等待 9 字元九宮密文）'}</div>
+            </div>
+
+            {/* Four-Square */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#22d3ee' }}>
+                  Four-Square 四方雙鑰折射解算器（I/J 共用）
+                </span>
+                {fourSquareOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(fourSquareOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  右上密鑰 K1
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={fsKey1}
+                    onChange={(e) => setFsKey1(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="OPTIC / PRISM"
+                  />
+                </label>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  左下密鑰 K2
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={fsKey2}
+                    onChange={(e) => setFsKey2(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="LASER / LIGHT"
+                  />
+                </label>
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={fsInput}
+                onChange={(e) => setFsInput(e.target.value.toUpperCase())}
+                placeholder="輸入偶數長度雙字母密文"
+              />
+              <div className="cm-geo-output cm-mono">{fourSquareOut || '（等待四方雙字母密文）'}</div>
+            </div>
+
+            {/* ADFGX */}
+            <div className="cm-geo-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#22d3ee' }}>
+                  ADFGX 雙階電報還原器
+                </span>
+                {adfgxOut && (
+                  <button className="cm-tab active" onClick={() => onApplyAnswer(adfgxOut)}>
+                    <Icon name="check" size={12} /> 套用
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  5×5 方陣密鑰
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={adfgxPolyKey}
+                    onChange={(e) => setAdfgxPolyKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="CROWN / VAULT"
+                  />
+                </label>
+                <label style={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
+                  縱欄換位密鑰
+                  <input
+                    className="cm-input cm-mono"
+                    style={{ marginTop: 3 }}
+                    value={adfgxColKey}
+                    onChange={(e) => setAdfgxColKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    placeholder="RAY / WAR"
+                  />
+                </label>
+              </div>
+              <input
+                className="cm-input cm-mono"
+                value={adfgxInput}
+                onChange={(e) => setAdfgxInput(e.target.value.toUpperCase())}
+                placeholder="輸入僅含 A/D/F/G/X 之電報序列"
+              />
+              <div className="cm-geo-output cm-mono">{adfgxOut || '（等待 ADFGX 密文序列）'}</div>
             </div>
           </div>
         )}

@@ -1,5 +1,6 @@
 import { CHAPTER_6 } from './chapters_ch6';
 import { CHAPTER_7, CHAPTER_8 } from './chapters_ch7_8';
+import { CHAPTER_9 } from './chapters_ch9';
 import {
   a1z26Encrypt,
   affineEncrypt,
@@ -39,22 +40,23 @@ function findLettersIndices(text: string, sub: string): number[] {
   return out;
 }
 
-/** 輔助函式：依單詞索引標記各單詞首字母（精準零誤差）。 */
-function wordInitialIndices(text: string, wordPositions: number[]): number[] {
-  const indices: number[] = [];
-  const regex = /[A-Za-z]+/g;
-  let match: RegExpExecArray | null;
-  let w = 0;
-  while ((match = regex.exec(text)) !== null) {
-    if (wordPositions.includes(w)) indices.push(match.index);
-    w += 1;
-  }
-  return indices;
+/** 輔助函式：計算子字串在文本中出現位置加上偏移量後的精準索引。 */
+function nthCharIndex(text: string, sub: string, offset = 0): number {
+  const idx = text.indexOf(sub);
+  if (idx < 0) throw new Error(`無法在 "${text}" 找到子字串 "${sub}"`);
+  return idx + offset;
 }
 
 // ============================================================================
 // 大關一：藏（隱藏與誤導 · 1920s 印刷廠排版室）
 // ============================================================================
+const line11A = 'Late shadows fall across the press.';
+const line11B = 'Warm lamps gleam with amber fire.';
+const line11C = 'Silent rollers wait upon the platen.';
+const line11D = 'Every drawer holds a heavy leaden fount.';
+const line11E = 'Check the margin notes before dawn.';
+const line11F = 'Night couriers gather by the door.';
+
 const line13 = [
   'The dispatch comes from him.',
   'The messenger waits here.',
@@ -66,14 +68,7 @@ const line13 = [
 ];
 // 驗證 1-3 尾字：hi[m], her[e], leave[s], lessen[s], panoram[a], catalo[g], envelop[e] => MESSAGE!
 
-const line14Text = 'Leave   every   token   tightly   etched,   revealed.';
-// 每個單詞首字母精準拼出 L-E-T-T-E-R，且單詞間有異常三倍字距！
-
-const line16Decoy = 'ALERT: R E D   M A R K S   A R E   D E C O Y S.';
-const line16Real = '頁邊小字：s e c r e t 藏在右下角。';
-
-const line17Code = 'Carefully   ordered   dispatch   edition.';
-// 單詞首字母 C-O-D-E，配合前 6 行藏頭 H-I-D-D-E-N => HIDDENCODE!
+const line16Decoy = 'URGENT: F I N D   T H E   D E C O Y   N O W.';
 
 const chapter1: ChapterDef = {
   index: 1,
@@ -86,7 +81,7 @@ const chapter1: ChapterDef = {
     {
       id: '1-1',
       chapter: 1,
-      title: '斜體字母',
+      title: '斜體活字',
       wallTheme: 'newspaper',
       machine: 'typewriter',
       input: 'text',
@@ -94,23 +89,23 @@ const chapter1: ChapterDef = {
       answerLabel: '6 字母單詞',
       codexUnlockId: 'steganography',
       hints: [
-        '觀察展示板上六行英文，每行都有一個被特別標註為金色斜體的字母。',
-        '由上至下依序讀出六個金色斜體字母，它們剛好位於每行開頭。',
-        '前三個字母為 C - I - P，接續閱讀後面三行首字即可。',
+        '觀察展示板上六行英文，每行句中都藏著一個特別標註為金色斜體的活字字母。',
+        '金色斜體不再集中於行首，而是分散在每句詞彙內部，由上至下逐行收集這六個字母。',
+        '前三行斜體字母依序為 c - i - p（取自 across、with、platen），繼續找出後面三行即可。',
       ],
       wall: [
-        { text: 'Circles of ink stain the old desk.', italic: [0] },
-        { text: 'Ink spreads across the wet paper.', italic: [0] },
-        { text: 'Press the lever to release the platen.', italic: [0] },
-        { text: 'Heavy type clatters through the night.', italic: [0] },
-        { text: 'Every sheet carries a hidden mark.', italic: [0] },
-        { text: 'Ribbons of dye fade by noon.', italic: [0] },
+        { text: line11A, italic: [nthCharIndex(line11A, 'across', 1)] },
+        { text: line11B, italic: [nthCharIndex(line11B, 'with', 1)] },
+        { text: line11C, italic: [nthCharIndex(line11C, 'platen', 0)] },
+        { text: line11D, italic: [nthCharIndex(line11D, 'heavy', 0)] },
+        { text: line11E, italic: [nthCharIndex(line11E, 'before', 1)] },
+        { text: line11F, italic: [lastLetterIndex(line11F)] },
       ],
     },
     {
       id: '1-2',
       chapter: 1,
-      title: '藏頭詩',
+      title: '對角階梯',
       wallTheme: 'newspaper',
       machine: 'typewriter',
       input: 'text',
@@ -118,53 +113,62 @@ const chapter1: ChapterDef = {
       answerLabel: '7 字母單詞',
       codexUnlockId: 'acrostic',
       hints: [
-        '這是一首七行藏頭詩（Acrostic），訊息藏在每一行的第一個字母。',
-        '從第一行 Paper 到第七行 Notes，依序取每行首字。',
-        '答案開頭是 P A T T ...，意為「規律／圖樣」。',
+        '這次沒有任何金色標記。校樣上的備註提示：沿「對角線」由左上往右下閱讀。',
+        '第 1 行取第 1 個字母，第 2 行取第 2 個字母，第 3 行取第 3 個字母……依此類推，共七行。',
+        '前四個字母依序為 P - A - T - T，繼續取第 5、6、7 行的對應字母即可。',
       ],
       wall: [
-        { text: 'Paper folds along the crease.', italic: [0] },
-        { text: 'Arrows point to the margin.', italic: [0] },
-        { text: 'Tall columns line the press.', italic: [0] },
-        { text: 'The foreman checks each line.', italic: [0] },
-        { text: 'Engraved seals mark the dispatch.', italic: [0] },
-        { text: 'Rusted hinges groan slowly.', italic: [0] },
-        { text: 'Notes are pinned beneath the sheet.', italic: [0] },
+        { text: '（校樣備註：訊息沿對角階梯由左上向右下排列）', italic: [] },
+        { text: 'Paper folds along the crease.', italic: [] },
+        { text: 'Barrels stand near the door.', italic: [] },
+        { text: 'Rotten crates lie by the hall.', italic: [] },
+        { text: 'Mostly the ink is dry.', italic: [] },
+        { text: 'Blades of steel cut the proofs.', italic: [] },
+        { text: 'Lanterns flicker near the press.', italic: [] },
+        { text: 'Printing stops at midnight.', italic: [] },
       ],
     },
     {
       id: '1-3',
       chapter: 1,
-      title: '藏尾字',
+      title: '句尾暗印',
       wallTheme: 'newspaper',
       machine: 'typewriter',
       input: 'text',
       answer: 'MESSAGE',
       answerLabel: '7 字母單詞',
       hints: [
-        '這次秘密不在行首，請檢查每一句句號之前的「最後一個字母」。',
-        '七行結尾字母依序為 m、e、s、s、a、g、e。',
-        '將七個尾字母連起來即為「訊息」的英文單詞（M E S S A G E）。',
+        '這次版面沒有高光提示，秘密藏在每一句句號（.）之前的「最後一個英文字母」。',
+        '七行結尾字母依序為 him 的 m、here 的 e、leaves 的 s、lessens 的 s……',
+        '將七個句尾字母依序串接，就是代表「訊息」的英文單詞（M E S S A G E）。',
       ],
-      wall: line13.map((text): WallLine => ({ text, italic: [lastLetterIndex(text)] })),
+      wall: [
+        { text: '（排版暗記：勿看行首，檢視每句句號前最後一字）', italic: [] },
+        ...line13.map((text): WallLine => ({ text, italic: [] })),
+      ],
     },
     {
       id: '1-4',
       chapter: 1,
-      title: '異常字距',
+      title: '索引取詞',
       wallTheme: 'newspaper',
       machine: 'typewriter',
       input: 'text',
       answer: 'LETTER',
       answerLabel: '6 字母單詞',
       hints: [
-        '印刷排版中出現了不尋常的寬字距，每個被拉開的單詞開頭都藏著線索。',
-        '依序取出六個被異常拉開的單詞首字母：Leave, every, token, tightly, etched, revealed。',
-        '六個首字母拼出 L - E - T - T - E - R。',
+        '頂部索引序列 [2] - [4] - [1] - [3] - [2] - [5] 指定每行應挑選第幾個英文單詞（由左數起，第 1 詞為 1）。',
+        '依序取出：第 1 行第 2 詞 Lanterns(L)、第 2 行第 4 詞 echo(E)、第 3 行第 1 詞 Typesetters(T)……',
+        '第 4～6 行依 [3]-[2]-[5] 取出 traces(T)、editors(E)、release(R)，拼出「信件」L E T T E R。',
       ],
       wall: [
-        { text: '（排版校樣出現異常寬字距，留意各詞首字）', italic: [] },
-        { text: line14Text, italic: wordInitialIndices(line14Text, [0, 1, 2, 3, 4, 5]) },
+        { text: '校對索引單：[2] - [4] - [1] - [3] - [2] - [5]（依序取各行第 N 詞首字）', italic: [] },
+        { text: 'Press Lanterns flicker softly.', italic: [] },
+        { text: 'Cold brass rollers echo.', italic: [] },
+        { text: 'Typesetters lock every frame.', italic: [] },
+        { text: 'Dark ink traces margins.', italic: [] },
+        { text: 'Quiet editors inspect proofs.', italic: [] },
+        { text: 'Check the galley before release.', italic: [] },
       ],
     },
     {
@@ -200,14 +204,14 @@ const chapter1: ChapterDef = {
       answer: 'SECRET',
       answerLabel: '6 字母單詞',
       hints: [
-        '紅筆圈出的醒目大字只是蓄意干擾的假線索，不要被吸引。',
-        '忽略紅圈標記，專心閱讀下方頁邊角落的小字字母。',
-        '頁邊小字依序寫著 s - e - c - r - e - t。',
+        '頂部紅筆圈出的字樣剛好拼出 DECOY（誘餌），專程用來分散注意力，別填入它！',
+        '依照審稿批註指示，改看最末句每個以大寫字母開頭的英文單詞首字。',
+        'Silent Editors Conceal Rare Evening Telegrams 六詞首字合為 S E C R E T。',
       ],
       wall: [
-        { text: line16Decoy, italic: [], redCircle: [7, 13, 25] },
-        { text: '紅筆圈出的字母只是干擾用的假線索。', italic: [] },
-        { text: line16Real, italic: findLettersIndices(line16Real, 's e c r e t') },
+        { text: line16Decoy, italic: [], redCircle: findLettersIndices(line16Decoy, 'D E C O Y') },
+        { text: '審稿批註：紅筆圈選處皆為誘餌（DECOY），真正口令藏於下句大寫詞首。', italic: [] },
+        { text: 'Silent Editors Conceal Rare Evening Telegrams.', italic: [] },
       ],
     },
     {
@@ -221,18 +225,19 @@ const chapter1: ChapterDef = {
       answerLabel: '兩詞短語（10 字母）',
       codexUnlockId: 'null_cipher',
       hints: [
-        '本關結合「藏頭詩」與「異常字距」兩種手法：上方六行取行首，最末行取各詞首字。',
-        '上方六行首字拼出 HIDDEN，下方寬字距句子四個詞首字拼出 CODE。',
-        '將兩詞直接合併輸入（不需空格）：H I D D E N C O D E。',
+        '本關融合兩種無標記手法：前六行英文取每行首字母（藏頭），最末行再按索引 [1]-[3]-[2]-[4] 重排取詞首。',
+        '前六行首字 H-I-D-D-E-N；末句 Carefully(1) draft(2) our(3) edition(4) 依 [1]-[3]-[2]-[4] 取 C-O-D-E。',
+        '將兩組結果直接合併輸入（無須空格）：H I D D E N C O D E。',
       ],
       wall: [
-        { text: 'Hidden lines run beneath the headlines.', italic: [0] },
-        { text: 'Ink drops drift down the column.', italic: [0] },
-        { text: 'Dated slips mark the margin.', italic: [0] },
-        { text: 'Dark recesses hold the cipher.', italic: [0] },
-        { text: 'Every clue hides in plain sight.', italic: [0] },
-        { text: 'Note the wide-spaced line below.', italic: [0] },
-        { text: line17Code, italic: wordInitialIndices(line17Code, [0, 1, 2, 3]) },
+        { text: '（總校樣：前六行取行首藏頭，末行依 [1]-[3]-[2]-[4] 取詞首）', italic: [] },
+        { text: 'Hidden lines run beneath the headlines.', italic: [] },
+        { text: 'Ink drops drift down the column.', italic: [] },
+        { text: 'Dated slips mark the margin.', italic: [] },
+        { text: 'Dark recesses hold the cipher.', italic: [] },
+        { text: 'Every clue hides in plain sight.', italic: [] },
+        { text: 'Night couriers guard the proof.', italic: [] },
+        { text: 'Carefully draft our edition.', italic: [] },
       ],
     },
   ],
@@ -380,7 +385,7 @@ const chapter2: ChapterDef = {
       ciphertext: `${caesarEncrypt('SWORD', 5)} ${caesarEncrypt('SHIELD', 9)}`,
       hints: [
         '上下兩行銘文分別使用不同的位移量：上行位移 +5，下行位移 +9。',
-        '上行 XBTW I 退 5 格為 SWORD；下行 BQRNUM 退 9 格為 SHIELD。',
+        '上行 XBTWI 退 5 格為 SWORD；下行 BQRNUM 退 9 格為 SHIELD。',
         '將兩個單詞合併輸入：S W O R D S H I E L D。',
       ],
       wall: [
@@ -829,7 +834,7 @@ const chapter5: ChapterDef = {
       input: 'text',
       answer: 'VAULT',
       answerLabel: '5 字母單詞',
-      codexUnlockId: 'a1z26',
+      codexUnlockId: 'a1z26_cipher',
       ciphertext: c51Cipher,
       toolWall: { kind: 'a1z26', title: 'A1Z26 黃金序號刻度板' },
       payload: { algo: 'a1z26' },
@@ -852,7 +857,7 @@ const chapter5: ChapterDef = {
       input: 'text',
       answer: 'KEYED',
       answerLabel: '5 字母單詞',
-      codexUnlockId: 'baconian',
+      codexUnlockId: 'baconian_cipher',
       ciphertext: c52Cipher,
       toolWall: { kind: 'baconian', title: '培根五位元雙態表（A=0, B=1）' },
       payload: { algo: 'baconian' },
@@ -898,10 +903,10 @@ const chapter5: ChapterDef = {
       input: 'text',
       answer: 'NIGHT',
       answerLabel: '5 字母單詞',
-      codexUnlockId: 'xor_cipher',
+      codexUnlockId: 'hex_xor',
       ciphertext: c54Cipher,
       toolWall: { kind: 'xor', title: 'ASCII / Hex XOR 位元對照板', data: { keyHex: '0x20' } },
-      payload: { algo: 'xor', key: 0x20 },
+      payload: { algo: 'xor', key: 0x20, xorKey: 0x20 },
       hints: [
         '每組兩位十六進位數與 0x20 做 XOR（互斥或）即還原為標準大寫英文字母的 ASCII 碼。',
         '在工作台[Tab]「現代／算術」分頁中選擇 Hex XOR（Key=32 / 0x20）即可直接解碼！',
@@ -946,7 +951,7 @@ const chapter5: ChapterDef = {
       answerLabel: '7 字母單詞',
       ciphertext: c56Cipher,
       toolWall: { kind: 'composite', title: '多表＋換位複合拆解板', data: { steps: ['1. 2 軌柵欄還原', '2. 維吉尼亞解密（密鑰 KEY）'] } },
-      payload: { algo: 'composite', key: 'KEY', rails: 2 },
+      payload: { algo: 'composite', key: 'KEY', rails: 2, steps: ['rail:2', 'vigenere:KEY'] },
       hints: [
         '加密順序為先維吉尼亞（密鑰 KEY），再 2 軌柵欄換位；解密需先還原 2 軌柵欄！',
         `2 軌柵欄還原後得 ${vigenereEncrypt('ARCHIVE', 'KEY')}，再用密鑰 KEY 做維吉尼亞解密。`,
@@ -983,7 +988,17 @@ const chapter5: ChapterDef = {
   ],
 };
 
-export const CHAPTERS: ChapterDef[] = [chapter1, chapter2, chapter3, chapter4, chapter5, CHAPTER_6, CHAPTER_7, CHAPTER_8];
+export const CHAPTERS: ChapterDef[] = [
+  chapter1,
+  chapter2,
+  chapter3,
+  chapter4,
+  chapter5,
+  CHAPTER_6,
+  CHAPTER_7,
+  CHAPTER_8,
+  CHAPTER_9,
+];
 
 
 export function getChapter(index: number): ChapterDef {

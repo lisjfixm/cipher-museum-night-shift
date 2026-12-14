@@ -3,17 +3,24 @@ import {
   MuseumGame,
   type InteractKind,
   type LevelUIState,
+  type ShowcaseCameraPreset,
   type ShowcaseKind,
   type ShowcaseLightingMode,
 } from '../game/three/MuseumGame';
+import type { PuzzleLevel } from '../game/types';
 import { CHAPTERS } from '../game/data/chapters';
 import { ACHIEVEMENTS } from '../game/data/achievements';
 import { CODEX_ENTRIES } from '../game/data/codex';
 import {
   computeStars,
+  isChapterUnlocked,
   loadSave,
   markSolved,
+  recordBlitzScore,
   recordChallengeResult,
+  recordChapterSpeedrun,
+  recordWorkshopCreated,
+  recordWorkshopSolved,
   resetSave,
   saveNote,
   setFlag,
@@ -58,28 +65,6 @@ const IS_TOUCH =
 
 const JOY_R = 44;
 
-const CHAPTER_ICONS: Record<number, IconName> = {
-  1: 'typewriter',
-  2: 'compass',
-  3: 'book',
-  4: 'gear',
-  5: 'vault',
-  6: 'observatory',
-  7: 'teletype',
-  8: 'quantum',
-};
-
-const CHAPTER_TAGS: Record<number, string[]> = {
-  1: ['隱寫術', '藏頭詩', '摩斯'],
-  2: ['凱薩位移', 'ROT13', '頻率'],
-  3: ['單表替換', '雙字母', '關鍵字'],
-  4: ['Atbash', '維吉尼亞', '恩尼格瑪'],
-  5: ['A1Z26', '仿射', 'Hex XOR'],
-  6: ['柱狀換位', '敲擊碼', 'Playfair'],
-  7: ['Bifid', 'Autokey', 'Baudot'],
-  8: ['Nihilist', 'Hill 2×2', 'RSA'],
-};
-
 interface ShowcaseMeta {
   kind: ShowcaseKind;
   label: string;
@@ -96,7 +81,7 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 1 章 · 報社印刷室',
     icon: 'typewriter',
     mechanism: '字錘連桿與雙色帶軸聯動',
-    craft: '斜角橡木底座、滾花黃銅旋鈕與關節放大鏡',
+    craft: '斜角橡木底座、滾花黃銅旋鈕、水晶玻璃字鍵帽與滑車響鈴',
   },
   {
     kind: 'dial',
@@ -104,7 +89,7 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 2 章 · 古羅馬碑廊',
     icon: 'compass',
     mechanism: '雙層步進齒輪與游標指針',
-    craft: '三足雕花爪腳、八角大理石座與雙微縮方尖碑',
+    craft: '三足雕花爪腳、底部蝸桿搖臂曲柄與三層遊標內鑲刻盤',
   },
   {
     kind: 'bricks',
@@ -112,15 +97,15 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 3 章 · 羊皮紙抄經室',
     icon: 'book',
     mechanism: '浮雕黃銅活字塊與火漆壓印',
-    craft: '哥德尖拱橡木框、黃銅鉸鏈與泥金手抄本講架',
+    craft: '哥德尖拱玫瑰窗格、手抄本金屬金箔邊頁與動畫蠟印章',
   },
   {
     kind: 'rotor',
     label: '恩尼格瑪機電轉輪',
     era: '第 4 章 · 精密鐘錶室',
     icon: 'gear',
-    mechanism: '三轉輪進位棘輪＋寶石燈盤',
-    craft: '編織插線板跳線、雙錶圈電壓表與滾花撥動開關',
+    mechanism: 'UKW 反射鼓與三轉輪進位',
+    craft: '護蓋頂視讀數窗、26 顆聯動機械字鍵與編織插線板跳線',
   },
   {
     kind: 'vault',
@@ -128,7 +113,7 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 5 章 · 地下黃金總庫',
     icon: 'vault',
     mechanism: '五組反向齒環＋雙液壓活塞',
-    craft: '八角黑曜石金座與三具內網籠輝光真空管',
+    craft: '八角黑曜石金座、雙銅散熱鰭片散熱座與脈動中央壓力計',
   },
   {
     kind: 'observatory',
@@ -136,7 +121,7 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 6 章 · 穹頂星象觀測廳',
     icon: 'observatory',
     mechanism: '三層巢狀子午黃道銅環聯動',
-    craft: '刻面藍寶石核心、方位齒盤與三段式天文望遠鏡',
+    craft: '刻面藍寶石核心、子午線分度弧環、黃銅垂線錘與光學望遠鏡',
   },
   {
     kind: 'teletype',
@@ -144,7 +129,7 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 7 章 · 冷戰電傳截聽室',
     icon: 'teletype',
     mechanism: '雙穿孔紙帶捲盤＋光學讀頭',
-    craft: '軍規綠鋼機殼、減震彈簧腳與螢光綠 CRT 示波器',
+    craft: '軍規綠鋼機殼、實時正弦波形 CRT 示波器、紙帶滑槽與電鍵',
   },
   {
     kind: 'quantum',
@@ -152,7 +137,15 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     era: '第 8 章 · 量子光學密室',
     icon: 'quantum',
     mechanism: '三正交光子軌道環＋超導晶格',
-    craft: '三組 120° 雷射砲塔、紫晶核心與鈦金階梯基座',
+    craft: '三座 120° 雙色稜鏡砲塔、懸浮相位對準環與紫晶雷射 core',
+  },
+  {
+    kind: 'hologram',
+    label: '全息光學旋轉格柵儀',
+    era: '第 9 章 · 全息光學暗房',
+    icon: 'hologram',
+    mechanism: '雙軸平衡環＋步進 90° 真開孔格柵盤',
+    craft: '六角花崗岩基準台、渦輪蝸桿格柵齒盤、三稜鏡光束與全息結晶',
   },
   {
     kind: 'clock',
@@ -162,9 +155,15 @@ const SHOWCASE_MODELS: ShowcaseMeta[] = [
     mechanism: '里拉琴五桿擺錘與擒縱齒輪',
     craft: '天鵝頸斷拱頂冠、凹槽古典壁柱與 60 分羅馬錶面',
   },
+  {
+    kind: 'door',
+    label: '博物館六輻金庫大門',
+    era: '展間防護門 · 重型聯動',
+    icon: 'door',
+    mechanism: '六輻黃銅輪盤門把＋紅綠指示燈樞軸',
+    craft: '斜角橡木鋼框、嵌板銅釘飾邊與漸進式氣密滑門機構',
+  },
 ];
-
-type LobbyFilter = 'all' | 'classic' | 'mechanical' | 'modern' | 'incomplete';
 
 const KEYPAD_ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
 
@@ -176,12 +175,12 @@ function formatTime(sec: number): string {
 
 function getCuratorRank(stars: number, maxStars: number): { title: string; nextAt: number; pct: number } {
   const pct = maxStars > 0 ? Math.min(100, Math.round((stars / maxStars) * 100)) : 0;
-  if (stars >= maxStars) return { title: '萬象終極皇家館長', nextAt: maxStars, pct: 100 };
-  if (stars >= 140) return { title: '大滿貫守門館長', nextAt: maxStars, pct };
-  if (stars >= 90) return { title: '皇家秘庫總管', nextAt: 140, pct };
-  if (stars >= 50) return { title: '資深密碼分析師', nextAt: 90, pct };
-  if (stars >= 20) return { title: '助理破譯官', nextAt: 50, pct };
-  return { title: '見習夜班巡檢員', nextAt: 20, pct };
+  if (stars >= maxStars) return { title: '萬象九翼終極皇家館長', nextAt: maxStars, pct: 100 };
+  if (stars >= 168) return { title: '大圓滿傳奇館長', nextAt: maxStars, pct };
+  if (stars >= 120) return { title: '皇家秘庫大總管', nextAt: 168, pct };
+  if (stars >= 65) return { title: '資深密碼分析師', nextAt: 120, pct };
+  if (stars >= 25) return { title: '助理破譯官', nextAt: 65, pct };
+  return { title: '見習夜班巡檢員', nextAt: 25, pct };
 }
 
 function hoverLabel(kind: InteractKind, doorOpen: boolean): string {
@@ -192,6 +191,10 @@ function hoverLabel(kind: InteractKind, doorOpen: boolean): string {
       return '點擊近距離閱讀題目牆';
     case 'tool':
       return '點擊近距離檢視工具牆';
+    case 'sign':
+      return '點擊近看觀景窗展覽資訊牌';
+    case 'vista':
+      return '點擊貼近觀景玻璃欣賞夜景 (V)';
     case 'door':
       return doorOpen ? '點擊開啟展區大門' : '密門上鎖中（解開密碼解鎖）';
     case 'submit':
@@ -220,20 +223,36 @@ export default function GameView() {
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
 
-  // v2.0.0 大廳篩選與小地圖收合
-  const [lobbyFilter, setLobbyFilter] = useState<LobbyFilter>('all');
-  const [minimapCollapsed, setMinimapCollapsed] = useState(false);
+  // v2.1.0 極速競時賽與自訂工坊密室
+  const [speedrunActive, setSpeedrunActive] = useState(false);
+  const [speedrunStartMs, setSpeedrunStartMs] = useState(0);
+  const [speedrunElapsedSec, setSpeedrunElapsedSec] = useState(0);
+  const [lastSpeedrunResult, setLastSpeedrunResult] = useState<{ sec: number; isBest: boolean } | null>(null);
+  const [activeCustomLevel, setActiveCustomLevel] = useState<PuzzleLevel | null>(null);
+  const [activeContractId, setActiveContractId] = useState<string | null>(null);
+  const [customSolvedInfo, setCustomSolvedInfo] = useState<{ title: string; timeSec: number } | null>(null);
 
   // 360° 3D 模型鑑賞室狀態
   const [showcaseOpen, setShowcaseOpen] = useState(false);
-  const [showcaseKind, setShowcaseKind] = useState<ShowcaseKind>('quantum');
+  const [showcaseKind, setShowcaseKind] = useState<ShowcaseKind>('hologram');
   const [showcaseAutoRotate, setShowcaseAutoRotate] = useState(true);
   const [showcaseExploded, setShowcaseExploded] = useState(false);
   const [showcaseLighting, setShowcaseLighting] = useState<ShowcaseLightingMode>('warm');
+  const [showcaseSpecMobileOpen, setShowcaseSpecMobileOpen] = useState(false);
 
   const hintTierRef = useRef(0);
   hintTierRef.current = hintTier;
 
+  const speedrunActiveRef = useRef(false);
+  speedrunActiveRef.current = speedrunActive;
+  const speedrunStartMsRef = useRef(0);
+  speedrunStartMsRef.current = speedrunStartMs;
+  const activeContractIdRef = useRef<string | null>(null);
+  activeContractIdRef.current = activeContractId;
+  const activeCustomLevelRef = useRef<PuzzleLevel | null>(null);
+  activeCustomLevelRef.current = activeCustomLevel;
+
+  const enterChapterRef = useRef<((index: number, levelIdx?: number) => void) | null>(null);
   const joyRef = useRef<HTMLDivElement>(null);
   const joyPointer = useRef<number | null>(null);
   const [nub, setNub] = useState({ x: 0, y: 0 });
@@ -270,6 +289,14 @@ export default function GameView() {
   }, [toastQueue]);
 
   useEffect(() => {
+    if (!speedrunActive || completedChapter !== null) return;
+    const t = window.setInterval(() => {
+      setSpeedrunElapsedSec(Math.max(0, Math.floor((Date.now() - speedrunStartMsRef.current) / 1000)));
+    }, 500);
+    return () => clearInterval(t);
+  }, [speedrunActive, completedChapter]);
+
+  useEffect(() => {
     setHintTier(0);
     setKeypadOpen(false);
   }, [ui.levelId]);
@@ -291,10 +318,38 @@ export default function GameView() {
         });
       },
       onChapterComplete: (chapterIndex) => {
+        if (speedrunActiveRef.current) {
+          const totalSec = Math.max(1, Math.round((Date.now() - speedrunStartMsRef.current) / 1000));
+          setSpeedrunElapsedSec(totalSec);
+          setSpeedrunActive(false);
+          setSave((prev) => {
+            const res = recordChapterSpeedrun(prev, chapterIndex, totalSec);
+            setLastSpeedrunResult({ sec: totalSec, isBest: res.isBest });
+            if (res.newAchievements.length > 0) pushAchievementToasts(res.newAchievements);
+            return res.save;
+          });
+        } else {
+          setLastSpeedrunResult(null);
+        }
         setCompletedChapter(chapterIndex);
       },
+      onEnterChapter: (chapterIndex) => enterChapterRef.current?.(chapterIndex),
       onInspectUsed: () => triggerFlag('usedInspect'),
       onFlashlightUsed: () => triggerFlag('usedFlashlight'),
+      on3DKeycapUsed: () => triggerFlag('used3DKeyboard'),
+      onGlassSignRead: () => triggerFlag('readGlassSignage'),
+      onCustomSolved: (_levelId, timeSec) => {
+        const contractId = activeContractIdRef.current;
+        const customLvl = activeCustomLevelRef.current;
+        if (contractId) {
+          setSave((prev) => {
+            const res = recordWorkshopSolved(prev, contractId);
+            if (res.newAchievements.length > 0) pushAchievementToasts(res.newAchievements);
+            return res.save;
+          });
+        }
+        setCustomSolvedInfo({ title: customLvl?.title ?? '工坊自訂密室', timeSec });
+      },
       onRoomWalk: (isBacktrack) => {
         triggerFlag('walkedBetweenRooms');
         if (isBacktrack) triggerFlag('backtrackedRoom');
@@ -313,21 +368,27 @@ export default function GameView() {
     gameRef.current?.applySettings(save.settings);
   }, [save.settings]);
 
+  // 依存檔同步序廳 9 扇大門的開關與 7 顆過樑進度燈
   useEffect(() => {
-    const anyOverlay = workbenchOpen || drawerTab !== null || completedChapter !== null;
-    gameRef.current?.setOverlayOpen(anyOverlay);
-  }, [workbenchOpen, drawerTab, completedChapter]);
+    const flags = CHAPTERS.map((c) => isChapterUnlocked(save, c.index));
+    const counts = CHAPTERS.map(
+      (c) => c.levels.filter((l) => Boolean(save.records[l.id]) || Boolean(save.solved[l.id])).length,
+    );
+    gameRef.current?.setHubDoors(flags, counts);
+  }, [save]);
 
   useEffect(() => {
-    if (IS_TOUCH && ui.focused === 'machine') {
-      hiddenInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [ui.focused, ui.levelId]);
+    const anyOverlay = workbenchOpen || drawerTab !== null || completedChapter !== null || customSolvedInfo !== null;
+    gameRef.current?.setOverlayOpen(anyOverlay);
+  }, [workbenchOpen, drawerTab, completedChapter, customSolvedInfo]);
+
+  // 行動端禁用系統原生鍵盤自動彈出，改以遊戲內 3D 機械鍵盤與內建虛擬鍵盤操作
 
   const currentLevel = useMemo(() => {
+    if (ui.isCustomLevel && activeCustomLevel) return activeCustomLevel;
     const ch = CHAPTERS.find((c) => c.index === ui.chapterIndex);
     return ch?.levels[ui.levelIndex] ?? null;
-  }, [ui.chapterIndex, ui.levelIndex]);
+  }, [ui.isCustomLevel, activeCustomLevel, ui.chapterIndex, ui.levelIndex]);
 
   const toggleWorkbench = useCallback(() => {
     setWorkbenchOpen((prev) => {
@@ -363,6 +424,7 @@ export default function GameView() {
         if (showcaseOpen) {
           setShowcaseOpen(false);
           setShowcaseExploded(false);
+          setShowcaseSpecMobileOpen(false);
           gameRef.current?.exitShowcase();
           setUi({ ...initialUI });
           return;
@@ -377,6 +439,10 @@ export default function GameView() {
         }
         if (completedChapter !== null) {
           setCompletedChapter(null);
+          return;
+        }
+        if (customSolvedInfo !== null) {
+          setCustomSolvedInfo(null);
           return;
         }
         return;
@@ -397,14 +463,34 @@ export default function GameView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [ui.screen, ui.focused, showcaseOpen, workbenchOpen, drawerTab, completedChapter, toggleWorkbench, requestNextHint]);
+  }, [
+    ui.screen,
+    ui.focused,
+    showcaseOpen,
+    workbenchOpen,
+    drawerTab,
+    completedChapter,
+    customSolvedInfo,
+    toggleWorkbench,
+    requestNextHint,
+  ]);
 
   const enterChapter = (index: number, levelIdx?: number): void => {
     const def = CHAPTERS.find((c) => c.index === index);
     if (!def || !gameRef.current) return;
+    if (!isChapterUnlocked(save, index)) {
+      sfx.error();
+      return;
+    }
     flashTransition();
     setShowcaseOpen(false);
     setShowcaseExploded(false);
+    setShowcaseSpecMobileOpen(false);
+    setSpeedrunActive(false);
+    setLastSpeedrunResult(null);
+    setActiveCustomLevel(null);
+    setActiveContractId(null);
+    setCustomSolvedInfo(null);
     setCompletedChapter(null);
     setWorkbenchOpen(false);
     setDrawerTab(null);
@@ -412,20 +498,65 @@ export default function GameView() {
     sfx.startAmbient(index);
     gameRef.current.startChapter(def, startIdx);
   };
+  enterChapterRef.current = enterChapter;
+
+  const startSpeedrun = (chapterIndex: number): void => {
+    const def = CHAPTERS.find((c) => c.index === chapterIndex);
+    if (!def || !gameRef.current) return;
+    if (!isChapterUnlocked(save, chapterIndex)) {
+      sfx.error();
+      return;
+    }
+    flashTransition();
+    setShowcaseOpen(false);
+    setShowcaseExploded(false);
+    setShowcaseSpecMobileOpen(false);
+    setActiveCustomLevel(null);
+    setActiveContractId(null);
+    setCustomSolvedInfo(null);
+    setCompletedChapter(null);
+    setWorkbenchOpen(false);
+    setDrawerTab(null);
+    setLastSpeedrunResult(null);
+    setSpeedrunElapsedSec(0);
+    setSpeedrunStartMs(Date.now());
+    setSpeedrunActive(true);
+    sfx.startAmbient(chapterIndex);
+    gameRef.current.startChapter(def, 0);
+  };
+
+  const launchWorkshopLevel = (level: PuzzleLevel, contractId?: string): void => {
+    if (!gameRef.current) return;
+    flashTransition();
+    setShowcaseOpen(false);
+    setShowcaseExploded(false);
+    setShowcaseSpecMobileOpen(false);
+    setSpeedrunActive(false);
+    setCompletedChapter(null);
+    setCustomSolvedInfo(null);
+    setActiveCustomLevel(level);
+    setActiveContractId(contractId ?? null);
+    setWorkbenchOpen(false);
+    setDrawerTab(null);
+    sfx.startAmbient(9);
+    gameRef.current.startCustomLevel(level);
+  };
 
   const resumeLatestShift = (): void => {
-    for (const ch of CHAPTERS) {
+    const unlockedChapters = CHAPTERS.filter((ch) => isChapterUnlocked(save, ch.index));
+    for (let i = unlockedChapters.length - 1; i >= 0; i -= 1) {
+      const ch = unlockedChapters[i];
       const idx = ch.levels.findIndex((lv) => !save.records[lv.id]);
       if (idx >= 0) {
         enterChapter(ch.index, idx);
         return;
       }
     }
-    const lastCh = CHAPTERS[CHAPTERS.length - 1];
-    enterChapter(lastCh.index, lastCh.levels.length - 1);
+    const latest = unlockedChapters[unlockedChapters.length - 1] ?? CHAPTERS[0];
+    enterChapter(latest.index, Math.max(0, latest.levels.length - 1));
   };
 
-  const openShowcase = (kind: ShowcaseKind = 'quantum'): void => {
+  const openShowcase = (kind: ShowcaseKind = 'hologram'): void => {
     if (!gameRef.current) return;
     flashTransition();
     setShowcaseKind(kind);
@@ -433,6 +564,7 @@ export default function GameView() {
     setShowcaseAutoRotate(true);
     setShowcaseExploded(false);
     setShowcaseLighting('warm');
+    setShowcaseSpecMobileOpen(false);
     setDrawerTab(null);
     setWorkbenchOpen(false);
     gameRef.current.setShowcaseAutoRotate(true);
@@ -441,6 +573,7 @@ export default function GameView() {
     gameRef.current.enterShowcase(kind);
     setUi({ ...initialUI, screen: 'showcase' });
     triggerFlag('usedShowcase');
+    if (kind === 'door') triggerFlag('usedDoorShowcase');
   };
 
   const backToLobby = (): void => {
@@ -449,13 +582,18 @@ export default function GameView() {
     setNub({ x: 0, y: 0 });
     setShowcaseOpen(false);
     setShowcaseExploded(false);
+    setShowcaseSpecMobileOpen(false);
+    setSpeedrunActive(false);
+    setActiveCustomLevel(null);
+    setActiveContractId(null);
+    setCustomSolvedInfo(null);
     setWorkbenchOpen(false);
     setDrawerTab(null);
     setCompletedChapter(null);
     setKeypadOpen(false);
     gameRef.current?.setMoveAxis(0, 0);
     sfx.stopAmbient();
-    gameRef.current?.returnToLobby();
+    gameRef.current?.returnToLobby(ui.screen === 'level' && !ui.isCustomLevel ? ui.chapterIndex : 0);
     setUi({ ...initialUI });
   };
 
@@ -498,19 +636,6 @@ export default function GameView() {
   const ctxLabel = hoverLabel(ui.hovered, ui.doorOpen);
   const activeShowcaseMeta = SHOWCASE_MODELS.find((m) => m.kind === showcaseKind) ?? SHOWCASE_MODELS[0];
 
-  const filteredChapters = useMemo(() => {
-    return CHAPTERS.filter((ch) => {
-      if (lobbyFilter === 'classic') return ch.index >= 1 && ch.index <= 3;
-      if (lobbyFilter === 'mechanical') return ch.index >= 4 && ch.index <= 6;
-      if (lobbyFilter === 'modern') return ch.index >= 7 && ch.index <= 8;
-      if (lobbyFilter === 'incomplete') {
-        const chStars = ch.levels.reduce((s, l) => s + (save.records[l.id]?.stars ?? 0), 0);
-        return chStars < ch.levels.length * 3;
-      }
-      return true;
-    });
-  }, [lobbyFilter, save.records]);
-
   const unlockedCodexTitle = useMemo(() => {
     if (!currentLevel?.codexUnlockId) return null;
     return CODEX_ENTRIES.find((c) => c.id === currentLevel.codexUnlockId)?.title ?? null;
@@ -525,7 +650,7 @@ export default function GameView() {
       {/* 關卡切換黑曜石柔和淡入遮罩 */}
       <div className={`cm-fade-curtain ${transitioning ? 'active' : ''}`} />
 
-      {/* 觸控端隱藏輸入框 */}
+      {/* 觸控端禁用系統鍵盤彈出之輔助輸入框 */}
       <input
         ref={hiddenInputRef}
         value={ui.input}
@@ -533,7 +658,8 @@ export default function GameView() {
         onKeyDown={(e) => {
           if (e.key === 'Enter') gameRef.current?.submitAnswer();
         }}
-        inputMode="text"
+        inputMode="none"
+        readOnly={IS_TOUCH}
         autoCapitalize="characters"
         autoCorrect="off"
         autoComplete="off"
@@ -550,7 +676,7 @@ export default function GameView() {
         </div>
       )}
 
-      {/* 360° 3D 模型鑑賞室浮動 HUD（支援結構拆解＋三段燈光＋工藝藍圖規格卡） */}
+      {/* 360° 3D 模型鑑賞室浮動 HUD（支援結構拆解＋四段氛圍燈＋四視角＋11 款文物） */}
       {showcaseOpen && (
         <>
           <header className="cm-topbar">
@@ -561,7 +687,7 @@ export default function GameView() {
               </button>
               <div className="cm-pill">
                 <Icon name="cube" size={15} style={{ color: 'var(--brass-bright)' }} />
-                <strong>360° 3D 模型鑑賞室</strong>
+                <strong>360° 鑑賞室</strong>
                 <span style={{ color: 'var(--muted)' }}>· {activeShowcaseMeta.label}</span>
               </div>
             </div>
@@ -572,9 +698,10 @@ export default function GameView() {
                 onClick={() => {
                   gameRef.current?.triggerShowcaseDemo();
                   triggerFlag('testedShowcase');
+                  if (showcaseKind === 'door') triggerFlag('usedDoorShowcase');
                 }}
               >
-                <Icon name="play" size={14} /> 觸發機械試打
+                <Icon name="play" size={14} /> {showcaseKind === 'door' ? '開關金門測試' : '觸發機械試打'}
               </button>
               <button
                 className={`cm-icon-btn ${showcaseExploded ? 'active' : ''}`}
@@ -602,11 +729,23 @@ export default function GameView() {
                 <Icon name="refresh" size={15} />
                 <span className="cm-hide-sm">自動旋轉</span>
               </button>
+              {IS_TOUCH && (
+                <button
+                  className={`cm-icon-btn ${showcaseSpecMobileOpen ? 'active' : ''}`}
+                  onClick={() => setShowcaseSpecMobileOpen((v) => !v)}
+                  title="展開／收合規格面板"
+                >
+                  <Icon name="book" size={15} />
+                </button>
+              )}
             </div>
           </header>
 
-          {/* 工藝藍圖規格卡＋三段氛圍燈切換 */}
-          <aside className="cm-showcase-spec-card" aria-label="工藝藍圖規格">
+          {/* 工藝藍圖規格卡＋四段氛圍燈＋四預設鏡頭切換 */}
+          <aside
+            className={`cm-showcase-spec-card ${showcaseSpecMobileOpen ? 'mobile-open' : ''}`}
+            aria-label="工藝藍圖規格"
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Icon name={activeShowcaseMeta.icon} size={18} style={{ color: 'var(--brass-bright)' }} />
               <div>
@@ -618,20 +757,45 @@ export default function GameView() {
               <div><strong style={{ color: 'var(--ivory)' }}>核心機構：</strong>{activeShowcaseMeta.mechanism}</div>
               <div style={{ marginTop: 4 }}><strong style={{ color: 'var(--ivory)' }}>雕塑工藝：</strong>{activeShowcaseMeta.craft}</div>
             </div>
+
+            <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
+              <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 5 }}>攝影機預設視角</div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {(
+                  [
+                    ['iso', '等角'],
+                    ['front', '正視'],
+                    ['top', '俯視'],
+                    ['macro', '微距'],
+                  ] as [ShowcaseCameraPreset, string][]
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    className="cm-tab"
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11, padding: '4px 5px' }}
+                    onClick={() => gameRef.current?.setShowcaseCameraPreset(preset)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
               <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 5 }}>展廳燈光氛圍</div>
-              <div style={{ display: 'flex', gap: 4 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 4 }}>
                 {(
                   [
                     ['warm', '暖金館藏'],
                     ['blueprint', '藍圖冷光'],
                     ['emerald', '電傳翡翠'],
+                    ['violet', '紫晶全息'],
                   ] as const
                 ).map(([mode, label]) => (
                   <button
                     key={mode}
                     className={`cm-tab ${showcaseLighting === mode ? 'active' : ''}`}
-                    style={{ flex: 1, justifyContent: 'center', fontSize: 11, padding: '4px 6px' }}
+                    style={{ justifyContent: 'center', fontSize: 11, padding: '4px 6px' }}
                     onClick={() => {
                       setShowcaseLighting(mode);
                       gameRef.current?.setShowcaseLighting(mode);
@@ -647,7 +811,7 @@ export default function GameView() {
 
           <div className="cm-showcase-dock">
             <div className="cm-prompt-chip">
-              {activeShowcaseMeta.era} · 滑鼠拖曳 360° 旋轉 · 滾輪縮放 · 支援「結構拆解」透視內部齒輪
+              {activeShowcaseMeta.era} · 單指／滑鼠拖曳旋轉 · 雙指捏合／滾輪／+- 縮放 · 空白鍵觸發演示
             </div>
             <div className="cm-showcase-pills">
               {SHOWCASE_MODELS.map((m) => (
@@ -658,6 +822,7 @@ export default function GameView() {
                     setShowcaseKind(m.kind);
                     gameRef.current?.setShowcaseModel(m.kind);
                     sfx.click();
+                    if (m.kind === 'door') triggerFlag('usedDoorShowcase');
                   }}
                 >
                   <Icon name={m.icon} size={14} /> {m.label}
@@ -671,30 +836,54 @@ export default function GameView() {
       {/* 關卡內極簡懸浮頂部工具列 */}
       {inLevel && (
         <header className="cm-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <button className="cm-icon-btn" onClick={backToLobby} title="返回博物館大廳">
               <Icon name="home" size={16} />
               <span className="cm-hide-sm">大廳</span>
             </button>
+            {ui.isCustomLevel && (
+              <button
+                className="cm-icon-btn"
+                onClick={() => {
+                  backToLobby();
+                  setDrawerTab('workshop');
+                }}
+                title="返回謎題工坊"
+              >
+                <Icon name="wrench" size={15} />
+                <span className="cm-hide-sm">工坊</span>
+              </button>
+            )}
             <div className="cm-pill">
-              <strong style={{ color: 'var(--brass-bright)' }}>第 {ui.chapterName} 關</strong>
-              <span className="cm-mono">{ui.levelId}</span>
+              <strong style={{ color: 'var(--brass-bright)' }}>
+                {ui.isCustomLevel ? '工坊特約密室' : `第 ${ui.chapterIndex} 章 · ${ui.chapterName}`}
+              </strong>
+              {!ui.isCustomLevel && <span className="cm-mono">{ui.levelId}</span>}
               <span>{ui.levelTitle}</span>
-              <span style={{ color: 'var(--muted)' }}>
-                ({ui.levelIndex + 1}/{ui.levelCount})
-              </span>
+              {!ui.isCustomLevel && (
+                <span style={{ color: 'var(--muted)' }}>
+                  ({ui.levelIndex + 1}/{ui.levelCount})
+                </span>
+              )}
             </div>
-            <div className="cm-pill cm-mono" style={{ gap: 6 }}>
-              <Icon name="clock" size={14} style={{ color: 'var(--brass)' }} />
-              <span>{formatTime(ui.elapsedSec)}</span>
-            </div>
+            {speedrunActive ? (
+              <div className="cm-speedrun-pill cm-mono" role="timer">
+                <Icon name="timer" size={13} />
+                <span>極速賽 {formatTime(speedrunElapsedSec)}</span>
+              </div>
+            ) : (
+              <div className="cm-pill cm-mono" style={{ gap: 6 }}>
+                <Icon name="clock" size={14} style={{ color: 'var(--brass)' }} />
+                <span>{formatTime(ui.elapsedSec)}</span>
+              </div>
+            )}
           </div>
 
           <div className="cm-toolbar">
             <button
               className={`cm-icon-btn ${workbenchOpen ? 'active' : ''}`}
               onClick={toggleWorkbench}
-              title="互動密碼學工作台 v4 (Tab)"
+              title="互動密碼學工作台 v5 (Tab)"
             >
               <Icon name="sliders" size={16} />
               <span className="cm-hide-sm">工作台</span>
@@ -724,7 +913,7 @@ export default function GameView() {
             <button
               className="cm-icon-btn"
               onClick={() => setDrawerTab('map')}
-              title="展區星圖／典藏／成就／設定"
+              title="展區星圖／工坊／典藏／成就／設定"
             >
               <Icon name="map" size={16} />
             </button>
@@ -739,10 +928,10 @@ export default function GameView() {
         </header>
       )}
 
-      {/* 動態語境準星與互動小地圖 */}
+      {/* 動態語境準星與展間連通條 */}
       {inLevel && !workbenchOpen && drawerTab === null && completedChapter === null && ui.inspecting === 'none' && (
         <>
-          {ui.doorStates && ui.doorStates.length > 0 && (
+          {!ui.isCustomLevel && ui.doorStates && ui.doorStates.length > 0 && (
             <div className="cm-corridor-strip" aria-label="展間連通進度">
               {ui.doorStates.map((open, idx) => (
                 <button
@@ -750,8 +939,7 @@ export default function GameView() {
                   className={`cm-corridor-node ${idx === ui.levelIndex ? 'current' : ''} ${open ? 'open' : 'locked'}`}
                   onClick={() => {
                     if (open || idx <= ui.levelIndex) {
-                      const ch = CHAPTERS.find((c) => c.index === ui.chapterIndex);
-                      if (ch) gameRef.current?.startChapter(ch, idx);
+                      gameRef.current?.loadLevel(idx);
                     }
                   }}
                   title={`展間 ${idx + 1}（${open ? '綠燈已開啟' : '紅燈鎖定'}）`}
@@ -760,61 +948,6 @@ export default function GameView() {
                   <span>{idx + 1}</span>
                 </button>
               ))}
-            </div>
-          )}
-
-          {/* 左下角可收合互動式展廳平面小地圖 */}
-          {ui.doorStates && ui.doorStates.length > 0 && (
-            <div className="cm-minimap" aria-label="展廳平面小地圖">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brass-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Icon name="radar" size={13} /> 展廳平面圖
-                </span>
-                <button
-                  className="cm-tab"
-                  style={{ padding: '2px 7px', fontSize: 10 }}
-                  onClick={() => {
-                    setMinimapCollapsed((v) => !v);
-                    triggerFlag('usedMinimap');
-                  }}
-                >
-                  {minimapCollapsed ? '展開' : '收合'}
-                </button>
-              </div>
-              {!minimapCollapsed && (
-                <>
-                  <div className="cm-minimap-row">
-                    {ui.doorStates.map((open, idx) => {
-                      const prevUnlocked = idx === 0 || ui.doorStates?.[idx - 1];
-                      const reachable = Boolean(open || idx <= ui.levelIndex || prevUnlocked);
-                      return (
-                        <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                          <button
-                            disabled={!reachable}
-                            className={`cm-minimap-room cm-mono ${idx === ui.levelIndex ? 'current' : ''} ${open ? 'open' : ''}`}
-                            onClick={() => {
-                              const ch = CHAPTERS.find((c) => c.index === ui.chapterIndex);
-                              if (ch) {
-                                triggerFlag('usedMinimap');
-                                gameRef.current?.startChapter(ch, idx);
-                              }
-                            }}
-                            title={`跳轉至展間 ${ui.chapterIndex}-${idx + 1}`}
-                          >
-                            {idx + 1}
-                          </button>
-                          {idx < (ui.doorStates?.length ?? 0) - 1 && (
-                            <span className={`cm-minimap-bridge ${open ? 'open' : ''}`} />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>
-                    第 {ui.chapterIndex} 翼 · 點擊綠燈展室即可快速巡檢
-                  </div>
-                </>
-              )}
             </div>
           )}
 
@@ -870,7 +1003,7 @@ export default function GameView() {
           {ui.hint && hintTier === 0 && (
             <div className="cm-hint-banner">
               <Icon name="light" size={16} />
-              <span>需要線索嗎？可點擊上方「提示」或按 Tab 開啟互動密碼工作台 v4。</span>
+              <span>需要線索嗎？可點擊上方「提示」或按 Tab 開啟互動密碼工作台 v5。</span>
             </div>
           )}
 
@@ -961,18 +1094,20 @@ export default function GameView() {
                   <Icon name="unlock" size={18} style={{ color: 'var(--ok)' }} />
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 700, color: '#dcfce7' }}>
-                      {ui.levelId} {ui.levelTitle} · 破譯解鎖！
+                      {ui.isCustomLevel ? ui.levelTitle : `${ui.levelId} ${ui.levelTitle}`} · 破譯解鎖！
                     </div>
                     <div className="cm-mono" style={{ fontSize: 11, color: 'rgba(187,247,208,0.78)' }}>
                       答案：{ui.input || currentLevel?.answer} ｜ 耗時 {formatTime(ui.elapsedSec)}
                     </div>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 3, color: 'var(--brass-bright)' }}>
-                  {[1, 2, 3].map((n) => (
-                    <Icon key={n} name={currentStarsEarned >= n ? 'starFilled' : 'star'} size={17} />
-                  ))}
-                </div>
+                {!ui.isCustomLevel && (
+                  <div style={{ display: 'flex', gap: 3, color: 'var(--brass-bright)' }}>
+                    {[1, 2, 3].map((n) => (
+                      <Icon key={n} name={currentStarsEarned >= n ? 'starFilled' : 'star'} size={17} />
+                    ))}
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {unlockedCodexTitle ? (
@@ -986,77 +1121,106 @@ export default function GameView() {
                 ) : (
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>可步行穿過右側大門或直接前往下一關</span>
                 )}
-                <button
-                  className="cm-btn emerald"
-                  onClick={() => {
-                    flashTransition();
-                    gameRef.current?.advance();
-                  }}
-                >
-                  {ui.isLastLevel ? `完成第 ${ui.chapterName} 關巡檢` : '前往下一關'}
-                  <Icon name="arrowRight" size={15} />
-                </button>
+                {ui.isCustomLevel ? (
+                  <button
+                    className="cm-btn emerald"
+                    onClick={() => {
+                      backToLobby();
+                      setDrawerTab('workshop');
+                    }}
+                  >
+                    返回謎題工坊
+                    <Icon name="arrowRight" size={15} />
+                  </button>
+                ) : (
+                  <button
+                    className="cm-btn emerald"
+                    onClick={() => {
+                      flashTransition();
+                      gameRef.current?.advance();
+                    }}
+                  >
+                    {ui.isLastLevel ? `完成第 ${ui.chapterIndex} 章巡檢` : '前往下一關'}
+                    <Icon name="arrowRight" size={15} />
+                  </button>
+                )}
               </div>
             </div>
           ) : (
             <div className="cm-prompt-chip">
-              {ui.answerLabel}
-              {ui.toolWallTitle ? ` · 左側工具牆：${ui.toolWallTitle}` : ''} · {ui.prompt}
+              {ui.answerLabel} · {ui.prompt}
             </div>
           )}
         </div>
       )}
 
-      {/* 觸控裝置專屬單一虛擬搖桿與快捷鍵 */}
-      {IS_TOUCH && inLevel && !workbenchOpen && drawerTab === null && (
-        <>
-          <div
-            ref={joyRef}
-            onPointerDown={joyStart}
-            onPointerMove={joyMove}
-            onPointerUp={joyEnd}
-            onPointerCancel={joyEnd}
-            style={{
-              position: 'absolute',
-              left: 20,
-              bottom: 24,
-              width: 114,
-              height: 114,
-              borderRadius: '50%',
-              border: '1px solid rgba(217,164,65,0.4)',
-              background: 'rgba(10,13,19,0.55)',
-              touchAction: 'none',
-              zIndex: 25,
-            }}
-          >
+      {/* 觸控裝置專屬單一虛擬搖桿與語境快捷鍵 */}
+      {IS_TOUCH &&
+        (inLevel || ui.screen === 'lobby') &&
+        !showcaseOpen &&
+        !workbenchOpen &&
+        drawerTab === null &&
+        completedChapter === null &&
+        customSolvedInfo === null && (
+          <>
             <div
+              ref={joyRef}
+              onPointerDown={joyStart}
+              onPointerMove={joyMove}
+              onPointerUp={joyEnd}
+              onPointerCancel={joyEnd}
               style={{
                 position: 'absolute',
-                left: '50%',
-                top: '50%',
-                width: 48,
-                height: 48,
+                left: 20,
+                bottom: 24,
+                width: 114,
+                height: 114,
                 borderRadius: '50%',
-                background: 'rgba(217,164,65,0.72)',
-                transform: `translate(calc(-50% + ${nub.x}px), calc(-50% + ${nub.y}px))`,
-              }}
-            />
-          </div>
-          <div style={{ position: 'absolute', right: 18, bottom: 32, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 25 }}>
-            <button
-              className="cm-btn primary"
-              onClick={() => {
-                gameRef.current?.focusMachine();
-                hiddenInputRef.current?.focus({ preventScroll: true });
+                border: '1px solid rgba(217,164,65,0.4)',
+                background: 'rgba(10,13,19,0.55)',
+                touchAction: 'none',
+                zIndex: 25,
               }}
             >
-              <Icon name="key" size={15} /> 輸入答案
-            </button>
-          </div>
-        </>
-      )}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  width: 48,
+                  height: 48,
+                  borderRadius: '50%',
+                  background: 'rgba(217,164,65,0.72)',
+                  transform: `translate(calc(-50% + ${nub.x}px), calc(-50% + ${nub.y}px))`,
+                }}
+              />
+            </div>
+            {inLevel ? (
+              <div style={{ position: 'absolute', right: 18, bottom: 32, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 25 }}>
+                <button
+                  className="cm-btn primary"
+                  onClick={() => {
+                    gameRef.current?.focusMachine();
+                    triggerFlag('used3DKeyboard');
+                  }}
+                >
+                  <Icon name="key" size={15} /> 輸入答案
+                </button>
+              </div>
+            ) : ui.screen === 'lobby' &&
+              ui.hubNearIndex &&
+              ui.hubNearIndex > 0 &&
+              isChapterUnlocked(save, ui.hubNearIndex) ? (
+              <div style={{ position: 'absolute', right: 18, bottom: 32, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 25 }}>
+                <button className="cm-btn primary" onClick={() => enterChapter(ui.hubNearIndex!)}>
+                  <Icon name="door" size={15} /> 進入第 {ui.hubNearIndex} 章
+                </button>
+              </div>
+            ) : null}
+          </>
+        )}
 
-      {/* 側滑互動式密碼工作台 v4 */}
+      {/* 側滑互動式密碼工作台 v5 */}
       {inLevel && workbenchOpen && currentLevel && (
         <WorkbenchDrawer
           level={currentLevel}
@@ -1078,190 +1242,51 @@ export default function GameView() {
         />
       )}
 
-      {/* 大廳皇家館長指揮中心（8 章 · 56 關 · 168 星） */}
+      {/* 中央序廳 HUD：完全空曠大廳＋九扇大門，無任何啟動看板或頂部橫幅，僅保留極簡右上角圖示與底部一句提示 */}
       {ui.screen === 'lobby' && !showcaseOpen && (
-        <main className="cm-lobby">
-          <div className="cm-lobby-card">
-            <div className="cm-lobby-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <MuseumEmblem size={50} />
-                <div>
-                  <div style={{ fontSize: 11, letterSpacing: 2.2, color: 'var(--brass)', textTransform: 'uppercase' }}>
-                    Grand Royal Curator & Quantum Horology · v2.0.0
-                  </div>
-                  <h1 style={{ margin: '2px 0', fontSize: 26, letterSpacing: 3 }}>密碼博物館夜班</h1>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Night Shift at the Cipher Museum · 八翼連通展廳與量子光學密室
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <div className="cm-pill cm-mono">
-                  <Icon name="key" size={14} style={{ color: 'var(--brass)' }} />
-                  <span>{totalSolved}/{totalLevels} 關</span>
-                </div>
-                <div className="cm-pill cm-mono">
-                  <Icon name="starFilled" size={14} style={{ color: 'var(--brass-bright)' }} />
-                  <span>{totalStars}/{maxStars}</span>
-                </div>
-                <button className="cm-btn primary" onClick={resumeLatestShift}>
-                  <Icon name="play" size={14} /> {totalSolved > 0 ? '繼續夜班巡檢' : '開啟首夜值勤'}
-                </button>
-              </div>
-            </div>
-
-            {/* 館長榮譽階級進度列 */}
-            <div className="cm-rank-banner">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 10,
-                    background: 'rgba(217,164,65,0.2)',
-                    border: '1px solid rgba(217,164,65,0.45)',
-                    color: 'var(--brass-bright)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Icon name="award" size={20} />
-                </span>
-                <div>
-                  <div style={{ fontSize: 11, color: 'var(--brass)' }}>現任館長職銜</div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ivory)' }}>{rank.title}</div>
-                </div>
-              </div>
-              <div className="cm-rank-progress">
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
-                  <span>全館星辰典藏度（{rank.pct}%）</span>
-                  <span className="cm-mono" style={{ color: 'var(--brass-bright)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    {totalStars} / {rank.nextAt} <Icon name="starFilled" size={11} />
-                  </span>
-                </div>
-                <div className="cm-progress-track">
-                  <div className="cm-progress-fill" style={{ width: `${rank.pct}%` }} />
-                </div>
-              </div>
-            </div>
-
-            {/* 展區時代篩選列 */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <div className="cm-tabs">
-                {(
-                  [
-                    ['all', `全部展區 (${CHAPTERS.length})`],
-                    ['classic', '古典隱寫與替換 (1–3)'],
-                    ['mechanical', '機電與天文 (4–6)'],
-                    ['modern', '冷戰與量子 (7–8)'],
-                    ['incomplete', '待滿星挑戰'],
-                  ] as [LobbyFilter, string][]
-                ).map(([f, lbl]) => (
-                  <button
-                    key={f}
-                    className={`cm-tab ${lobbyFilter === f ? 'active' : ''}`}
-                    onClick={() => setLobbyFilter(f)}
-                  >
-                    <Icon name={f === 'all' ? 'spark' : 'filter'} size={12} /> {lbl}
-                  </button>
-                ))}
-              </div>
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                涵蓋 27 種實體工具牆 · 52 篇手札 · 75 項成就
-              </span>
-            </div>
-
-            <div className="cm-chapter-grid">
-              {filteredChapters.map((ch) => {
-                const solvedCount = ch.levels.filter((l) => Boolean(save.records[l.id])).length;
-                const chStars = ch.levels.reduce((s, l) => s + (save.records[l.id]?.stars ?? 0), 0);
-                const pct = Math.round((solvedCount / ch.levels.length) * 100);
-                const accentCss = `#${ch.palette.accent.toString(16).padStart(6, '0')}`;
-                const tags = CHAPTER_TAGS[ch.index] ?? [];
-                return (
-                  <button
-                    key={ch.index}
-                    className="cm-chapter-card"
-                    style={{ '--ch-accent': accentCss } as CSSProperties}
-                    onClick={() => enterChapter(ch.index)}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span
-                        style={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: 9,
-                          background: `${accentCss}24`,
-                          border: `1px solid ${accentCss}66`,
-                          color: accentCss,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Icon name={CHAPTER_ICONS[ch.index] ?? 'key'} size={18} />
-                      </span>
-                      <span className="cm-mono" style={{ fontSize: 11, color: 'var(--brass-bright)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <Icon name="starFilled" size={12} /> {chStars}/{ch.levels.length * 3}
-                      </span>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 15, fontWeight: 700 }}>
-                        第 {ch.index} 章 · {ch.name}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{ch.subtitle}</div>
-                      <div style={{ fontSize: 10.5, color: accentCss, marginTop: 3 }}>{ch.era}</div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      {tags.map((t) => (
-                        <span key={t} className="cm-algo-pill">{t}</span>
-                      ))}
-                    </div>
-                    <div className="cm-progress-track">
-                      <div className="cm-progress-fill" style={{ width: `${pct}%`, background: accentCss }} />
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
-                      <span>進度 {solvedCount} / {ch.levels.length}</span>
-                      <span style={{ color: accentCss }}>進入展區 →</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 底部整合快捷入口 */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="cm-btn primary" onClick={() => setDrawerTab('challenge')}>
-                  <Icon name="terminal" size={15} /> 無限密碼挑戰
-                </button>
-                <button className="cm-btn" onClick={() => openShowcase('quantum')}>
-                  <Icon name="cube" size={15} /> 3D 模型鑑賞室 (9 款)
-                </button>
-                <button className="cm-btn" onClick={() => setDrawerTab('map')}>
-                  <Icon name="map" size={15} /> 展區星圖
-                </button>
-                <button className="cm-btn" onClick={() => setDrawerTab('codex')}>
-                  <Icon name="book" size={15} /> 館長典藏 ({save.unlockedCodex.length}/{CODEX_ENTRIES.length})
-                </button>
-                <button className="cm-btn" onClick={() => setDrawerTab('achievements')}>
-                  <Icon name="trophy" size={15} /> 成就 ({save.achievements.length}/{ACHIEVEMENTS.length})
-                </button>
-                <button className="cm-btn" onClick={() => setDrawerTab('settings')}>
-                  <Icon name="settings" size={15} /> 設定
-                </button>
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                {IS_TOUCH ? '左搖桿移動 · 右滑轉頭 · 點擊互動' : 'WASD 移動 · 滑鼠轉頭 · Tab 工作台 v4 · F 近看 · L 手電筒'}
-              </div>
-            </div>
+        <>
+          <div className="cm-hub-corner">
+            <button className="cm-icon-btn" onClick={() => setDrawerTab('map')} title="展區星圖／選單" aria-label="展區星圖／選單">
+              <Icon name="map" size={16} />
+            </button>
+            <button className="cm-icon-btn" onClick={() => setDrawerTab('workshop')} title="謎題工坊" aria-label="謎題工坊">
+              <Icon name="wrench" size={16} />
+            </button>
+            <button className="cm-icon-btn" onClick={() => setDrawerTab('challenge')} title="無限挑戰" aria-label="無限挑戰">
+              <Icon name="terminal" size={16} />
+            </button>
+            <button className="cm-icon-btn" onClick={() => openShowcase('hologram')} title="360° 3D 鑑賞室" aria-label="360° 3D 鑑賞室">
+              <Icon name="cube" size={16} />
+            </button>
+            <button
+              className="cm-icon-btn"
+              onClick={() => setSave((prev) => updateSettings(prev, { muted: !prev.settings.muted }))}
+              title="靜音切換"
+              aria-label="靜音切換"
+            >
+              <Icon name={save.settings.muted ? 'mute' : 'volume'} size={16} />
+            </button>
           </div>
-        </main>
+
+          {drawerTab === null && completedChapter === null && (
+            <>
+              <div className="cm-reticle-wrap">
+                <div className={`cm-reticle ${ui.hubPrompt ? 'interactive' : ''}`} />
+              </div>
+              <div className={`cm-bottom-hud ${IS_TOUCH ? 'touch' : ''}`}>
+                <div className={`cm-prompt-chip ${ui.hubPrompt ? 'hub-near' : ''}`}>
+                  {ui.hubPrompt ||
+                    (IS_TOUCH
+                      ? '左搖桿移動 · 右滑轉頭 · 走入發光的門進入展區'
+                      : 'WASD／方向鍵移動 · 拖曳或點擊鎖定轉頭 · 走入發光的門進入展區')}
+                </div>
+              </div>
+            </>
+          )}
+        </>
       )}
 
-      {/* 章節通關慶典彈窗 */}
+      {/* 章節通關慶典彈窗（含極速計時賽破紀錄徽章） */}
       {completedChapter !== null && (
         <div className="cm-modal-backdrop">
           <div className="cm-modal" style={{ maxWidth: 460, padding: 26, textAlign: 'center', gap: 14 }}>
@@ -1270,12 +1295,21 @@ export default function GameView() {
             </div>
             <div style={{ fontSize: 12, letterSpacing: 2, color: 'var(--brass)' }}>CHAPTER CLEARED</div>
             <h2 style={{ margin: 0, fontSize: 22 }}>
-              第 {CHAPTERS.find((c) => c.index === completedChapter)?.name} 關巡檢完成
+              第 {completedChapter} 章「{CHAPTERS.find((c) => c.index === completedChapter)?.name}」巡檢完成
             </h2>
+            {lastSpeedrunResult && (
+              <div className="cm-speedrun-pill cm-mono" style={{ margin: '0 auto' }}>
+                <Icon name="timer" size={14} />
+                <span>
+                  極速計時賽完賽：{formatTime(lastSpeedrunResult.sec)}
+                  {lastSpeedrunResult.isBest ? ' · 新紀錄！' : ''}
+                </span>
+              </div>
+            )}
             <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', lineHeight: 1.6 }}>
               {completedChapter < CHAPTERS.length
                 ? '該展區所有機械鎖已解除，下一座深夜展廳的大門已為你敞開。'
-                : `恭喜你破譯全館 ${CHAPTERS.length} 大展區全部 ${totalLevels} 道密碼裝置，榮獲 ${maxStars} 星萬象終極館長認證！`}
+                : `恭喜你破譯全館 ${CHAPTERS.length} 大展區全部 ${totalLevels} 道密碼裝置，榮獲 ${maxStars} 星萬象九翼終極館長認證！`}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 8 }}>
               {completedChapter < CHAPTERS.length && (
@@ -1291,12 +1325,44 @@ export default function GameView() {
         </div>
       )}
 
+      {/* 工坊特約密室通關祝賀彈窗 */}
+      {customSolvedInfo && (
+        <div className="cm-modal-backdrop">
+          <div className="cm-modal" style={{ maxWidth: 430, padding: 26, textAlign: 'center', gap: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <MuseumEmblem size={52} />
+            </div>
+            <div style={{ fontSize: 12, letterSpacing: 2, color: '#67e8f9' }}>WORKSHOP CLEARED</div>
+            <h2 style={{ margin: 0, fontSize: 21 }}>{customSolvedInfo.title}</h2>
+            <div className="cm-mono" style={{ fontSize: 13, color: 'var(--ok)' }}>
+              破譯成功！總耗時 {formatTime(customSolvedInfo.timeSec)}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 6 }}>
+              <button
+                className="cm-btn primary"
+                onClick={() => {
+                  backToLobby();
+                  setDrawerTab('workshop');
+                }}
+              >
+                <Icon name="wrench" size={15} /> 返回謎題工坊
+              </button>
+              <button className="cm-btn" onClick={backToLobby}>
+                <Icon name="home" size={15} /> 返回大廳
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 全館控制台彈窗 */}
       {drawerTab !== null && (
         <MuseumDrawer
           initialTab={drawerTab}
           save={save}
           onJumpLevel={(chIdx, lvIdx) => enterChapter(chIdx, lvIdx)}
+          onStartSpeedrun={(chIdx) => startSpeedrun(chIdx)}
+          onLaunchWorkshopLevel={(lv, contractId) => launchWorkshopLevel(lv, contractId)}
           onChallengeSubmit={(correct, daily) => {
             setSave((prev) => {
               const res = recordChallengeResult(prev, correct, daily);
@@ -1304,7 +1370,22 @@ export default function GameView() {
               return res.save;
             });
           }}
+          onBlitzComplete={(score) => {
+            setSave((prev) => {
+              const res = recordBlitzScore(prev, score);
+              if (res.newAchievements.length > 0) pushAchievementToasts(res.newAchievements);
+              return res.save;
+            });
+          }}
+          onWorkshopCreated={() => {
+            setSave((prev) => {
+              const res = recordWorkshopCreated(prev);
+              if (res.newAchievements.length > 0) pushAchievementToasts(res.newAchievements);
+              return res.save;
+            });
+          }}
           onUpdateSettings={(partial) => setSave((prev) => updateSettings(prev, partial))}
+          onSaveReplaced={(nextSave) => setSave(nextSave)}
           onResetSave={() => setSave(resetSave())}
           onClose={() => setDrawerTab(null)}
         />

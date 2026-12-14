@@ -14,19 +14,31 @@ import {
 } from './textures';
 import {
   buildAstrolabeTower,
+  buildDeskCuratorProps,
   buildGrandfatherClock,
   buildHallExhibits,
   buildHeroMachine,
+  buildRoomCornerVitrine,
   buildShowcasePedestal,
+  buildVaultDoor,
   type AnimatedMachineRig,
   type AstrolabeTowerRig,
   type GrandfatherClockRig,
+  type VaultDoorRig,
 } from './models';
 import { Keyboard3DRig } from './keyboard3d';
+import { buildHub, HUB, type HubRig } from './hub';
+import {
+  buildHallScenery,
+  CHAPTER_LANDMARK_SPECS,
+  COURTYARD_CIPHER_RELICS,
+  type HallSceneryRig,
+} from './scenery';
+import { CHAPTERS } from '../data/chapters';
 
 export type MachineStatus = 'idle' | 'wrong' | 'ok';
-export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'submit' | 'back' | 'clear';
-export type ShowcaseKind = MachineKind | 'clock';
+export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'sign' | 'vista' | 'submit' | 'back' | 'clear';
+export type ShowcaseKind = MachineKind | 'clock' | 'door';
 
 export interface LevelUIState {
   screen: 'lobby' | 'level' | 'showcase';
@@ -48,7 +60,7 @@ export interface LevelUIState {
   focused: InteractKind;
   hovered: InteractKind;
   doorOpen: boolean;
-  inspecting: 'none' | 'wall' | 'tool';
+  inspecting: 'none' | 'wall' | 'tool' | 'sign' | 'vista';
   flashlightOn: boolean;
   elapsedSec: number;
   isLastLevel: boolean;
@@ -57,9 +69,15 @@ export interface LevelUIState {
   currentRoomIndex?: number;
   doorStates?: boolean[];
   keyboard3dOpen?: boolean;
+  // v2.1.0 自訂工坊密室模式
+  isCustomLevel?: boolean;
+  // v2.2.0 中央序廳：準星對準的大門提示
+  hubPrompt?: string;
+  hubNearIndex?: number;
 }
 
-export type ShowcaseLightingMode = 'warm' | 'blueprint' | 'emerald';
+export type ShowcaseLightingMode = 'warm' | 'blueprint' | 'emerald' | 'violet';
+export type ShowcaseCameraPreset = 'iso' | 'front' | 'top' | 'macro';
 
 interface GameCallbacks {
   onUI: (state: LevelUIState) => void;
@@ -74,6 +92,11 @@ interface GameCallbacks {
   onInspectUsed?: () => void;
   onFlashlightUsed?: () => void;
   onRoomWalk?: (isBacktrack: boolean) => void;
+  on3DKeycapUsed?: () => void;
+  onGlassSignRead?: () => void;
+  onCustomSolved?: (levelId: string, timeSec: number, attempts: number) => void;
+  /** 玩家在序廳走入已開啟的大門。 */
+  onEnterChapter?: (chapterIndex: number) => void;
 }
 
 interface CorridorDoorRig {
@@ -130,7 +153,9 @@ const SHOWCASE_ACCENTS: Record<ShowcaseKind, number> = {
   observatory: 0x60a5fa,
   teletype: 0x38d9a9,
   quantum: 0xc084fc,
+  hologram: 0x22d3ee,
   clock: 0xd9a441,
+  door: 0xd9a441,
 };
 
 interface GrandHallIntro {
@@ -201,6 +226,14 @@ const GRAND_HALL_INTROS: Record<number, GrandHallIntro> = {
       '博物館最深處的下沉殿堂在紫晶雷射折射下展現線性矩陣與質數對稱美學，',
       '匯聚 Nihilist 座標和、希爾二階矩陣與非對稱模冪金鑰原理，',
       '唯有通過全館八翼試煉的萬象館長方能見證終極聖印開啟。',
+    ],
+  },
+  9: {
+    hallName: '全息光學與旋轉格柵暗房大廳',
+    lines: [
+      '下沉光學暗房展示卡當旋轉格柵盤、四方密陣光學板與一戰 ADFGX 雙表裝置，',
+      '二向色分光稜鏡與莫列干涉全息結晶折射出多重維度的密碼網格，',
+      '唯有洞悉方位旋轉與雙座標幾何者能揭曉壓軸之幻光真相。',
     ],
   },
 };
@@ -458,15 +491,33 @@ function makeRearGlassSignageTexture(
 
   // 2–3 行下沉大展廳建築與密碼學導覽簡介
   ctx.fillStyle = '#dde4ef';
-  ctx.font = '400 25px "Noto Sans TC", sans-serif';
+  ctx.font = '400 24px "Noto Sans TC", sans-serif';
   intro.lines.forEach((line, idx) => {
-    ctx.fillText(line, 512, 278 + idx * 44);
+    ctx.fillText(line, 512, 274 + idx * 42);
   });
+
+  // 窗外密碼史文物與時代地標導覽副標
+  const relic = COURTYARD_CIPHER_RELICS[roomIndex % COURTYARD_CIPHER_RELICS.length];
+  const landmarkSpec = CHAPTER_LANDMARK_SPECS.find((s) => s.chapter === chapter.index);
+  if (relic) {
+    ctx.fillStyle = '#f3cb74';
+    ctx.font = '600 18px "Noto Sans TC", sans-serif';
+    ctx.fillText(`窗外中庭：${relic.era} · ${relic.title}`, 512, 404);
+  }
+  if (landmarkSpec) {
+    ctx.fillStyle = 'rgba(205, 217, 236, 0.85)';
+    ctx.font = '400 16px "Noto Sans TC", sans-serif';
+    ctx.fillText(
+      `天際線遠景：${landmarkSpec.leftWingTitle} · ${landmarkSpec.title} · ${landmarkSpec.rightWingTitle}`,
+      512,
+      432,
+    );
+  }
 
   // 底部展間編號銘印
   ctx.fillStyle = 'rgba(217, 164, 65, 0.72)';
-  ctx.font = '600 18px "IBM Plex Mono", sans-serif';
-  ctx.fillText(`CIPHER MUSEUM GRAND HALL  ·  GALLERY ${chapter.levels[roomIndex].id}`, 512, 418);
+  ctx.font = '600 16px "IBM Plex Mono", sans-serif';
+  ctx.fillText(`CIPHER MUSEUM GRAND HALL  ·  GALLERY ${chapter.levels[roomIndex]?.id ?? 'CUSTOM'}`, 512, 462);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -508,8 +559,9 @@ export class MuseumGame {
   private pitch = -0.06;
   private baseEyeY = 1.6;
   private bobPhase = 0;
-  private inspecting: 'none' | 'wall' | 'tool' = 'none';
+  private inspecting: 'none' | 'wall' | 'tool' | 'sign' | 'vista' = 'none';
   private inspectReturning = false;
+  private vistaAligning = false;
   private focusAligning = false;
   private savedCamPos = new THREE.Vector3(0, 1.6, 1.55);
   private savedYaw = 0;
@@ -536,9 +588,15 @@ export class MuseumGame {
   private showcaseDist = 2.85;
   private showcaseDragging = false;
   private showcaseLastPtr = { x: 0, y: 0 };
+  private showcaseTouchPts = new Map<number, { x: number; y: number }>();
+  private showcasePinchDist = 0;
   private showcaseMachineRig: AnimatedMachineRig | null = null;
   private showcaseClockRig: GrandfatherClockRig | null = null;
+  private showcaseDoorRig: VaultDoorRig | null = null;
+  private showcaseDoorOpen = false;
   private showcaseDemoCounter = 0;
+  private lastStepCount = 0;
+  private isCustomMode = false;
 
   // 隨身手電筒與動態跟隨展間主燈（控制總點光源數以確保 WebGL 60FPS）
   private flashlightOn = false;
@@ -547,6 +605,17 @@ export class MuseumGame {
   private activeDeskLight: THREE.PointLight | null = null;
   private activeChandelierLight: THREE.PointLight | null = null;
   private hallFollowLight: THREE.PointLight | null = null;
+
+  // 中央序廳與玻璃外景
+  private hubRig: HubRig | null = null;
+  private hubOpen: boolean[] = [true, false, false, false, false, false, false, false, false];
+  private hubSolvedCounts: number[] = CHAPTERS.map(() => 0);
+  private hubSeen = new Set<number>();
+  private hubInit = false;
+  private hubNearKey = '';
+  private hubEntering = false;
+  private sceneryRig: HallSceneryRig | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   // 設定參數
   private sensitivity = 1.0;
@@ -560,12 +629,16 @@ export class MuseumGame {
   private dustPoints: THREE.Points | null = null;
   private towerRig: AstrolabeTowerRig | null = null;
 
-  // 觸控視角狀態
+  // 觸控與滑鼠拖曳視角狀態
   private moveAxis = { x: 0, z: 0 };
   private lookPointerId: number | null = null;
   private lastLook = { x: 0, y: 0 };
   private tapStart = { x: 0, y: 0, t: 0 };
   private lastTouchTapAt = -1000;
+  private mouseDragPointerId: number | null = null;
+  private mouseDragLast = { x: 0, y: 0 };
+  private mouseDragged = false;
+  private lastDragEndAt = -1000;
 
   constructor(container: HTMLElement, cb: GameCallbacks) {
     this.container = container;
@@ -623,6 +696,8 @@ export class MuseumGame {
     this.overlayOpen = open;
     if (open) {
       this.keys.clear();
+      this.mouseDragPointerId = null;
+      this.mouseDragged = false;
       this.exitPointerLockSafe();
     }
   }
@@ -644,11 +719,13 @@ export class MuseumGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
+    this.renderer.domElement.tabIndex = 0;
+    this.renderer.domElement.style.outline = 'none';
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b0e14);
-    this.camera = new THREE.PerspectiveCamera(68, w / h, 0.08, 120);
+    this.camera = new THREE.PerspectiveCamera(68, w / h, 0.08, 150);
     this.camera.position.set(0, this.baseEyeY, 1.55);
     this.camera.up.set(0, 1, 0);
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
@@ -671,6 +748,11 @@ export class MuseumGame {
     this.flashlight.target = this.flashlightTarget;
 
     window.addEventListener('resize', this.onResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    }
+    requestAnimationFrame(() => this.onResize());
     this.loop();
   }
 
@@ -708,15 +790,39 @@ export class MuseumGame {
     this.showcaseKind = kind;
     this.showcaseYaw = 0.45;
     this.showcasePitch = 0.34;
-    this.showcaseDist = kind === 'clock' ? 3.55 : 2.95;
+    this.showcaseDist = kind === 'clock' ? 3.55 : kind === 'door' ? 3.25 : 2.95;
     this.showcaseDragging = false;
+    this.showcaseDoorOpen = false;
     this.buildShowcaseScene();
   }
 
   setShowcaseModel(kind: ShowcaseKind): void {
     this.showcaseKind = kind;
-    this.showcaseDist = kind === 'clock' ? 3.55 : 2.95;
+    this.showcaseDist = kind === 'clock' ? 3.55 : kind === 'door' ? 3.25 : 2.95;
+    this.showcaseDoorOpen = false;
     if (this.showcaseMode) this.buildShowcaseScene();
+  }
+
+  setShowcaseCameraPreset(preset: ShowcaseCameraPreset): void {
+    const baseDist = this.showcaseKind === 'clock' ? 3.55 : this.showcaseKind === 'door' ? 3.25 : 2.95;
+    if (preset === 'iso') {
+      this.showcaseYaw = 0.48;
+      this.showcasePitch = 0.34;
+      this.showcaseDist = baseDist;
+    } else if (preset === 'front') {
+      this.showcaseYaw = 0;
+      this.showcasePitch = 0.16;
+      this.showcaseDist = baseDist * 0.92;
+    } else if (preset === 'top') {
+      this.showcaseYaw = 0;
+      this.showcasePitch = 1.12;
+      this.showcaseDist = baseDist * 1.02;
+    } else if (preset === 'macro') {
+      this.showcaseYaw = 0.32;
+      this.showcasePitch = 0.24;
+      this.showcaseDist = 1.82;
+    }
+    sfx.click();
   }
 
   setShowcaseAutoRotate(on: boolean): void {
@@ -751,6 +857,14 @@ export class MuseumGame {
       this.showcaseFillLight.color.setHex(0xa7f3d0);
       this.showcaseFillLight.intensity = 2.6;
       if (this.showcaseMode && this.scene.fog) this.scene.fog.color.setHex(0x061410);
+    } else if (this.showcaseLighting === 'violet') {
+      this.showcaseKeyLight.color.setHex(0xe9d5ff);
+      this.showcaseKeyLight.intensity = 5.1;
+      this.showcaseRimLight.color.setHex(0xa855f7);
+      this.showcaseRimLight.intensity = 4.5;
+      this.showcaseFillLight.color.setHex(0x67e8f9);
+      this.showcaseFillLight.intensity = 2.6;
+      if (this.showcaseMode && this.scene.fog) this.scene.fog.color.setHex(0x0d0818);
     } else {
       this.showcaseKeyLight.color.setHex(0xffe6b8);
       this.showcaseKeyLight.intensity = 5.2;
@@ -770,18 +884,27 @@ export class MuseumGame {
       sfx.clockChime();
       return;
     }
+    if (this.showcaseKind === 'door') {
+      this.showcaseDoorOpen = !this.showcaseDoorOpen;
+      sfx.door();
+      if (this.showcaseDoorOpen) {
+        sfx.statusLampGreen();
+        sfx.doorSlideOpen();
+      }
+      return;
+    }
     this.showcaseDemoCounter += 1;
     const baseCode = 65 + (this.showcaseDemoCounter * 3) % 26;
     this.showcaseMachineRig?.triggerKeystroke(baseCode);
     sfx.key(this.showcaseKind);
     window.setTimeout(() => {
-      if (this.showcaseMode && this.showcaseKind !== 'clock') {
+      if (this.showcaseMode && this.showcaseKind !== 'clock' && this.showcaseKind !== 'door') {
         this.showcaseMachineRig?.triggerKeystroke(baseCode + 5);
         sfx.key(this.showcaseKind);
       }
     }, 170);
     window.setTimeout(() => {
-      if (this.showcaseMode && this.showcaseKind !== 'clock') {
+      if (this.showcaseMode && this.showcaseKind !== 'clock' && this.showcaseKind !== 'door') {
         this.showcaseMachineRig?.triggerKeystroke(baseCode + 11);
         sfx.key(this.showcaseKind);
       }
@@ -791,6 +914,7 @@ export class MuseumGame {
   exitShowcase(): void {
     this.showcaseMode = false;
     this.showcaseDragging = false;
+    this.showcaseTouchPts.clear();
     this.showcaseExploded = false;
     this.showcaseExplodeMix = 0;
     this.returnToLobby();
@@ -823,6 +947,15 @@ export class MuseumGame {
       rig.group.scale.setScalar(0.88);
       group.add(rig.group);
       this.showcaseClockRig = rig;
+      activeGroup = rig.group;
+    } else if (this.showcaseKind === 'door') {
+      const rig = buildVaultDoor(accent);
+      rig.group.position.set(0, 0.02, 0);
+      rig.group.rotation.y = -Math.PI / 2;
+      rig.group.scale.setScalar(0.76);
+      rig.update(0.016, this.showcaseDoorOpen);
+      group.add(rig.group);
+      this.showcaseDoorRig = rig;
       activeGroup = rig.group;
     } else {
       const rig = buildHeroMachine(this.showcaseKind, accent);
@@ -895,14 +1028,28 @@ export class MuseumGame {
     this.flashlight.intensity = this.flashlightOn ? 3.2 : 0;
     sfx.flashlight(this.flashlightOn);
     if (this.flashlightOn) this.cb.onFlashlightUsed?.();
-    this.pushUI();
+    if (!this.chapter && !this.showcaseMode) {
+      const [idxStr = '0', prevPrompt = ''] = this.hubNearKey.split('|');
+      this.pushHubUI(prevPrompt, Number(idxStr) || 0);
+    } else {
+      this.pushUI();
+    }
   }
 
-  toggleInspect(target?: 'wall' | 'tool'): void {
+  toggleInspect(target?: 'wall' | 'tool' | 'sign' | 'vista'): void {
     if (!this.level) return;
-    const desired = target ?? (this.hovered === 'tool' ? 'tool' : 'wall');
+    const desired =
+      target ??
+      (this.hovered === 'tool'
+        ? 'tool'
+        : this.hovered === 'sign'
+          ? 'sign'
+          : this.hovered === 'vista'
+            ? 'vista'
+            : 'wall');
     if (this.inspecting === desired || (target === undefined && this.inspecting !== 'none')) {
       this.inspecting = 'none';
+      this.vistaAligning = false;
       this.inspectReturning = true;
       sfx.click();
       this.pushUI();
@@ -919,9 +1066,13 @@ export class MuseumGame {
       this.savedPitch = this.pitch;
     }
     this.inspectReturning = false;
+    this.vistaAligning = desired === 'vista';
     this.inspecting = desired;
     this.focused = desired;
     this.cb.onInspectUsed?.();
+    if (desired === 'sign') {
+      this.cb.onGlassSignRead?.();
+    }
     sfx.click();
     this.pushUI();
   }
@@ -1041,6 +1192,9 @@ export class MuseumGame {
   }
 
   private handle3DKeyPress(label: string): void {
+    sfx.keycapPress();
+    window.setTimeout(() => sfx.keycapRelease(), 65);
+    this.cb.on3DKeycapUsed?.();
     if (label === 'DEL') {
       this.backspace();
     } else if (label === 'CLR') {
@@ -1071,12 +1225,42 @@ export class MuseumGame {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (!this.overlayOpen) {
+      sfx.unlockAudio();
+      try {
+        window.focus();
+        this.renderer.domElement.focus({ preventScroll: true });
+      } catch {
+        // 忽略沙盒焦點限制
+      }
+    }
     if (this.showcaseMode) {
-      this.showcaseDragging = true;
-      this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
+      this.showcaseTouchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.showcaseTouchPts.size === 2) {
+        const pts = [...this.showcaseTouchPts.values()];
+        this.showcasePinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.showcaseDragging = false;
+      } else {
+        this.showcaseDragging = true;
+        this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
+      }
       return;
     }
-    if (e.pointerType !== 'touch' || !this.chapter || this.overlayOpen) return;
+    if (e.pointerType === 'mouse') {
+      if (
+        e.button === 0 &&
+        !this.overlayOpen &&
+        (this.inspecting === 'none' || this.inspecting === 'vista') &&
+        document.pointerLockElement !== this.renderer.domElement &&
+        !this.raycastKeyboardAtClient(e.clientX, e.clientY)
+      ) {
+        this.mouseDragPointerId = e.pointerId;
+        this.mouseDragLast = { x: e.clientX, y: e.clientY };
+        this.mouseDragged = false;
+      }
+      return;
+    }
+    if (e.pointerType !== 'touch' || this.overlayOpen) return;
     if (this.lookPointerId === null) {
       this.lookPointerId = e.pointerId;
       this.lastLook = { x: e.clientX, y: e.clientY };
@@ -1085,30 +1269,103 @@ export class MuseumGame {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (this.showcaseMode && this.showcaseDragging) {
-      const dx = e.clientX - this.showcaseLastPtr.x;
-      const dy = e.clientY - this.showcaseLastPtr.y;
-      this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
-      this.showcaseYaw -= dx * 0.008;
-      this.showcasePitch = Math.max(0.08, Math.min(1.15, this.showcasePitch + dy * 0.006));
+    if (this.showcaseMode) {
+      if (this.showcaseTouchPts.has(e.pointerId)) {
+        this.showcaseTouchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (this.showcaseTouchPts.size === 2) {
+        const pts = [...this.showcaseTouchPts.values()];
+        const nextDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this.showcasePinchDist > 8) {
+          const delta = this.showcasePinchDist - nextDist;
+          this.showcaseDist = Math.max(1.65, Math.min(4.8, this.showcaseDist + delta * 0.01));
+        }
+        this.showcasePinchDist = nextDist;
+        return;
+      }
+      if (this.showcaseDragging) {
+        const dx = e.clientX - this.showcaseLastPtr.x;
+        const dy = e.clientY - this.showcaseLastPtr.y;
+        this.showcaseLastPtr = { x: e.clientX, y: e.clientY };
+        this.showcaseYaw -= dx * 0.008;
+        this.showcasePitch = Math.max(0.08, Math.min(1.18, this.showcasePitch + dy * 0.006));
+      }
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.pointerId === this.mouseDragPointerId) {
+      if (
+        this.overlayOpen ||
+        (this.inspecting !== 'none' && this.inspecting !== 'vista') ||
+        document.pointerLockElement === this.renderer.domElement
+      ) {
+        this.mouseDragPointerId = null;
+        this.mouseDragged = false;
+        return;
+      }
+      const dx = e.clientX - this.mouseDragLast.x;
+      const dy = e.clientY - this.mouseDragLast.y;
+      if (!this.mouseDragged && Math.hypot(dx, dy) < 5) return;
+      if (!this.mouseDragged) {
+        this.mouseDragged = true;
+        try {
+          this.renderer.domElement.setPointerCapture?.(e.pointerId);
+        } catch {
+          // 忽略指標捕獲限制
+        }
+      }
+      this.mouseDragLast = { x: e.clientX, y: e.clientY };
+      this.inspectReturning = false;
+      this.vistaAligning = false;
+      this.focusAligning = false;
+      this.yaw -= dx * 0.0042 * this.sensitivity;
+      this.pitch -= dy * 0.0042 * this.sensitivity;
+      const minP = this.inspecting === 'vista' ? -0.55 : -0.95;
+      const maxP = this.inspecting === 'vista' ? 0.88 : 0.95;
+      this.pitch = Math.max(minP, Math.min(maxP, this.pitch));
       return;
     }
     if (e.pointerType !== 'touch' || e.pointerId !== this.lookPointerId || this.overlayOpen) return;
     const dx = e.clientX - this.lastLook.x;
     const dy = e.clientY - this.lastLook.y;
     this.lastLook = { x: e.clientX, y: e.clientY };
-    if (this.inspecting === 'none') {
+    if (this.inspecting === 'none' || this.inspecting === 'vista') {
       this.inspectReturning = false;
+      this.vistaAligning = false;
       this.focusAligning = false;
       this.yaw -= dx * 0.0042 * this.sensitivity;
       this.pitch -= dy * 0.0042 * this.sensitivity;
-      this.pitch = Math.max(-0.95, Math.min(0.95, this.pitch));
+      const minP = this.inspecting === 'vista' ? -0.55 : -0.95;
+      const maxP = this.inspecting === 'vista' ? 0.88 : 0.95;
+      this.pitch = Math.max(minP, Math.min(maxP, this.pitch));
     }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
     if (this.showcaseMode) {
-      this.showcaseDragging = false;
+      this.showcaseTouchPts.delete(e.pointerId);
+      if (this.showcaseTouchPts.size < 2) {
+        this.showcasePinchDist = 0;
+      }
+      if (this.showcaseTouchPts.size === 1) {
+        const [rem] = this.showcaseTouchPts.values();
+        this.showcaseDragging = true;
+        this.showcaseLastPtr = { x: rem.x, y: rem.y };
+      } else if (this.showcaseTouchPts.size === 0) {
+        this.showcaseDragging = false;
+      }
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.pointerId === this.mouseDragPointerId) {
+      this.mouseDragPointerId = null;
+      try {
+        if (this.renderer.domElement.hasPointerCapture?.(e.pointerId)) {
+          this.renderer.domElement.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // 忽略
+      }
+      if (this.mouseDragged) this.lastDragEndAt = performance.now();
+      this.mouseDragged = false;
       return;
     }
     if (e.pointerType !== 'touch') return;
@@ -1116,8 +1373,13 @@ export class MuseumGame {
       this.lookPointerId = null;
       const moved = Math.hypot(e.clientX - this.tapStart.x, e.clientY - this.tapStart.y);
       const quick = performance.now() - this.tapStart.t < 320;
-      if (moved < 14 && quick && this.chapter && !this.overlayOpen) {
+      if (moved < 14 && quick && !this.overlayOpen) {
         this.lastTouchTapAt = performance.now();
+        sfx.unlockAudio();
+        if (!this.chapter) {
+          this.tryInteractHubDoorAtClient(e.clientX, e.clientY);
+          return;
+        }
         // 優先檢測 3D 彈出機械鍵盤的觸控點擊
         const keyHit = this.raycastKeyboardAtClient(e.clientX, e.clientY);
         if (keyHit) {
@@ -1130,9 +1392,55 @@ export class MuseumGame {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.chapter || this.overlayOpen) return;
+    if (this.showcaseMode && !this.overlayOpen) {
+      if (e.code === 'ArrowLeft') {
+        this.showcaseYaw -= 0.14;
+        return;
+      }
+      if (e.code === 'ArrowRight') {
+        this.showcaseYaw += 0.14;
+        return;
+      }
+      if (e.code === 'ArrowUp') {
+        this.showcasePitch = Math.min(1.18, this.showcasePitch + 0.08);
+        return;
+      }
+      if (e.code === 'ArrowDown') {
+        this.showcasePitch = Math.max(0.08, this.showcasePitch - 0.08);
+        return;
+      }
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+        this.showcaseDist = Math.max(1.65, this.showcaseDist - 0.2);
+        return;
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        this.showcaseDist = Math.min(4.8, this.showcaseDist + 0.2);
+        return;
+      }
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        this.triggerShowcaseDemo();
+        return;
+      }
+    }
+    if (this.overlayOpen) return;
     const activeEl = document.activeElement;
     if (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) return;
+    if (!this.chapter) {
+      if (e.code === 'KeyL' && !e.repeat) {
+        e.preventDefault();
+        sfx.unlockAudio();
+        this.toggleFlashlight();
+        return;
+      }
+      // 序廳支援 WASD / 方向鍵步行與 Q / E 轉頭
+      if (/^(Key[WASDQE]|Arrow(Up|Down|Left|Right))$/.test(e.code)) {
+        e.preventDefault();
+        sfx.unlockAudio();
+        this.keys.add(e.code);
+      }
+      return;
+    }
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -1193,11 +1501,15 @@ export class MuseumGame {
       this.toggleInspect();
       return;
     }
+    if (e.code === 'KeyV' && !e.repeat) {
+      this.toggleInspect('vista');
+      return;
+    }
     if (e.code === 'KeyL' && !e.repeat) {
       this.toggleFlashlight();
       return;
     }
-    if (e.code === 'KeyE' && !e.repeat && this.canFocusInput) {
+    if (e.code === 'KeyE' && !e.repeat && this.inspecting !== 'vista' && this.canFocusInput) {
       this.focusMachine();
       return;
     }
@@ -1209,20 +1521,86 @@ export class MuseumGame {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
-    if (this.overlayOpen || !this.chapter || this.inspecting !== 'none') return;
+    if (this.overlayOpen || this.showcaseMode || (this.inspecting !== 'none' && this.inspecting !== 'vista')) {
+      this.keyboard3d.setHoveredKey(null);
+      if (this.renderer.domElement.style.cursor) this.renderer.domElement.style.cursor = '';
+      return;
+    }
     if (document.pointerLockElement === this.renderer.domElement) {
+      this.keyboard3d.setHoveredKey(null);
+      if (this.renderer.domElement.style.cursor) this.renderer.domElement.style.cursor = '';
       this.inspectReturning = false;
+      this.vistaAligning = false;
       this.focusAligning = false;
       this.yaw -= e.movementX * 0.0022 * this.sensitivity;
       this.pitch -= e.movementY * 0.0022 * this.sensitivity;
-      this.pitch = Math.max(-0.95, Math.min(0.95, this.pitch));
+      const minP = this.inspecting === 'vista' ? -0.55 : -0.95;
+      const maxP = this.inspecting === 'vista' ? 0.88 : 0.95;
+      this.pitch = Math.max(minP, Math.min(maxP, this.pitch));
+      return;
+    }
+    if (this.keyboard3d.isOpen()) {
+      const hoverKey = this.raycastKeyboardAtClient(e.clientX, e.clientY);
+      this.keyboard3d.setHoveredKey(hoverKey);
+      this.renderer.domElement.style.cursor = hoverKey ? 'pointer' : '';
+    } else if (this.renderer.domElement.style.cursor) {
+      this.renderer.domElement.style.cursor = '';
     }
   };
 
+  private tryInteractHubDoorAtClient(clientX: number, clientY: number): boolean {
+    if (!this.hubRig || this.hubEntering) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.hubRig.group.children, true);
+    const hitDoor = hits.find((h) => h.distance <= 6.2 && typeof h.object.userData.hubDoorIndex === 'number');
+    if (!hitDoor) return false;
+
+    const dIdx = hitDoor.object.userData.hubDoorIndex as number;
+    const door = this.hubRig.doors.find((d) => d.index === dIdx);
+    if (!door) return false;
+    if (door.open && door.progress >= 0.85) {
+      this.hubEntering = true;
+      this.keys.clear();
+      this.moveAxis = { x: 0, z: 0 };
+      sfx.door();
+      this.cb.onEnterChapter?.(door.index);
+      return true;
+    }
+    if (!door.open) {
+      sfx.error();
+      const msg =
+        door.index <= 1
+          ? `第 ${door.index} 章 · ${door.spec.name} · 大門緊閉`
+          : `第 ${door.index} 章 · ${door.spec.name} · 大門緊閉（通關第 ${door.index - 1} 章後開啟）`;
+      this.hubNearKey = `${door.index}|${msg}`;
+      this.pushHubUI(msg, door.index);
+      return true;
+    }
+    return false;
+  }
+
   private onClick = (e: MouseEvent): void => {
-    if (e.target !== this.renderer.domElement || !this.chapter || this.overlayOpen || this.showcaseMode) return;
+    if (e.target !== this.renderer.domElement || this.overlayOpen || this.showcaseMode) return;
     if (performance.now() - this.lastTouchTapAt < 600) return;
-    sfx.startAmbient();
+    if (performance.now() - this.lastDragEndAt < 250) return;
+    sfx.unlockAudio();
+    if (!this.chapter) {
+      if (this.tryInteractHubDoorAtClient(e.clientX, e.clientY)) return;
+      try {
+        if (document.pointerLockElement !== this.renderer.domElement) {
+          const r = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+          r?.catch?.(() => undefined);
+        }
+      } catch {
+        // headless 環境忽略
+      }
+      return;
+    }
+    sfx.startAmbient(this.chapter.index);
 
     // 若 3D 機械鍵盤已開啟，優先以滑鼠座標 Raycast 檢測 3D 實體按鍵
     if (this.keyboard3d.isOpen()) {
@@ -1244,7 +1622,7 @@ export class MuseumGame {
     } catch {
       // headless 環境忽略
     }
-    this.raycastInteractable();
+    this.raycastInteractable(e.clientX, e.clientY);
   };
 
   private getCenterHit(): THREE.Object3D | null {
@@ -1302,7 +1680,7 @@ export class MuseumGame {
         this.focusMachine();
         return;
       }
-      if (kind === 'wall' || kind === 'tool') {
+      if (kind === 'wall' || kind === 'tool' || kind === 'sign' || kind === 'vista') {
         this.toggleInspect(kind);
         return;
       }
@@ -1333,10 +1711,11 @@ export class MuseumGame {
 
   // ---- 場景與連通展間生命週期 ----
 
-  returnToLobby(): void {
+  returnToLobby(fromChapter = 0): void {
     this.exitPointerLockSafe();
     this.keyboard3d.setOpen(false);
     this.showcaseMode = false;
+    this.isCustomMode = false;
     this.chapter = null;
     this.rooms = [];
     this.level = null;
@@ -1345,6 +1724,7 @@ export class MuseumGame {
     this.canFocusInput = false;
     this.inspecting = 'none';
     this.inspectReturning = false;
+    this.vistaAligning = false;
     this.focusAligning = false;
     this.input = '';
     this.status = 'idle';
@@ -1353,11 +1733,15 @@ export class MuseumGame {
     this.keys.clear();
     this.moveAxis = { x: 0, z: 0 };
     this.lookPointerId = null;
-    this.buildLobbyDiorama();
+    this.mouseDragPointerId = null;
+    this.mouseDragged = false;
+    this.buildLobbyDiorama(fromChapter);
   }
 
   startChapter(chapter: ChapterDef, startLevelIndex = 0): void {
     this.showcaseMode = false;
+    this.isCustomMode = false;
+    this.lastStepCount = 0;
     this.chapter = chapter;
     this.chapterCompleteTriggered = false;
     const clamped = Math.max(0, Math.min(chapter.levels.length - 1, startLevelIndex));
@@ -1365,6 +1749,33 @@ export class MuseumGame {
     this.clearRoom();
     this.buildCorridorChapter(clamped);
     this.placePlayerInRoom(clamped);
+    this.pushUI();
+  }
+
+  startCustomLevel(level: PuzzleLevel, palette?: ChapterDef['palette']): void {
+    this.showcaseMode = false;
+    this.isCustomMode = true;
+    this.lastStepCount = 0;
+    const defaultPalette: ChapterDef['palette'] = palette ?? {
+      floor: 0x0e1824,
+      wall: 0x162438,
+      accent: 0x22d3ee,
+      fog: 0x060e14,
+      light: 0x99f6ff,
+    };
+    this.chapter = {
+      index: 9,
+      name: '工坊',
+      subtitle: '館長特約工坊密室',
+      era: 'CUSTOM ARCHIVE',
+      palette: defaultPalette,
+      machine: level.machine,
+      levels: [level],
+    };
+    this.chapterCompleteTriggered = false;
+    this.clearRoom();
+    this.buildCorridorChapter(0);
+    this.placePlayerInRoom(0);
     this.pushUI();
   }
 
@@ -1410,6 +1821,7 @@ export class MuseumGame {
     this.hovered = 'none';
     this.inspecting = 'none';
     this.inspectReturning = false;
+    this.vistaAligning = false;
     this.focusAligning = false;
     this.shakeTimer = 0;
     this.keyboard3d.setOpen(false);
@@ -1422,45 +1834,257 @@ export class MuseumGame {
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
 
-  private buildLobbyDiorama(): void {
+  /** 由 GameView 依存檔計算各章大門是否開啟與過樑 7 顆進度燈（index 0 對應第 1 章）。 */
+  setHubDoors(flags: boolean[], solvedCounts?: number[]): void {
+    const first = !this.hubInit;
+    this.hubInit = true;
+    this.hubOpen = CHAPTERS.map((_, i) => Boolean(flags[i]));
+    if (solvedCounts) {
+      this.hubSolvedCounts = CHAPTERS.map((_, i) => Math.max(0, Math.min(7, solvedCounts[i] ?? 0)));
+    }
+    if (first) this.hubOpen.forEach((f, i) => f && this.hubSeen.add(i + 1));
+    if (this.hubRig) {
+      this.hubOpen.forEach((f, i) => this.hubRig!.setOpen(i + 1, f, first));
+      this.hubRig.setProgress(this.hubSolvedCounts);
+      if (first) this.hubOpen.forEach((f, i) => f && this.hubSeen.add(i + 1));
+    }
+  }
+
+  private buildLobbyDiorama(fromChapter = 0): void {
     this.clearRoom();
+    this.hubEntering = false;
+    this.hubNearKey = '';
     const group = this.roomGroup!;
-    this.scene.fog = new THREE.Fog(0x0b0e14, 7, 26);
+    this.scene.fog = new THREE.Fog(0x0b0e14, 26, 88);
 
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24),
-      new THREE.MeshStandardMaterial({ map: getMarbleFloorTexture(0x1f2430, 6), roughness: 0.72, metalness: 0.12 }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = HALL_FLOOR;
-    group.add(floor);
+    const specs = CHAPTERS.map((c) => ({
+      index: c.index,
+      name: c.name,
+      subtitle: c.subtitle,
+      accent: c.palette.accent,
+    }));
+    const animateNew = this.hubInit;
+    const initial = specs.map((sp) => this.hubOpen[sp.index - 1] && (!animateNew || this.hubSeen.has(sp.index)));
+    const pending = specs.filter((sp) => this.hubOpen[sp.index - 1] && !initial[sp.index - 1]).map((sp) => sp.index);
+    const rig = buildHub(specs, initial);
+    this.hubRig = rig;
+    rig.setProgress(this.hubSolvedCounts);
+    this.roomTextures.push(...rig.textures);
+    group.add(rig.group);
+    specs.forEach((sp) => this.hubOpen[sp.index - 1] && this.hubSeen.add(sp.index));
+    if (pending.length > 0) {
+      window.setTimeout(() => {
+        if (this.hubRig !== rig) return;
+        pending.forEach((i) => rig.setOpen(i, true));
+        sfx.doorSlideOpen();
+      }, 900);
+    }
 
-    this.towerRig = buildAstrolabeTower(HALL_FLOOR, 0x2a3140, 0xd9a441);
-    this.towerRig.group.position.set(0, 0, 0);
-    group.add(this.towerRig.group);
+    const center = new THREE.PointLight(0xffe3b0, 3.4, 30, 1.25);
+    center.position.set(0, HUB.wallH - 1.3, -6);
+    const left = new THREE.PointLight(0xbcd0ff, 2.4, 26, 1.3);
+    left.position.set(-9, HUB.wallH - 1.5, -12);
+    const right = new THREE.PointLight(0xffd6a0, 2.4, 26, 1.3);
+    right.position.set(9, HUB.wallH - 1.5, -12);
+    group.add(center, left, right);
+    this.addDustMotes(group, 26, HUB.wallH - 0.6, 0, -8);
 
-    const exhibits = buildHallExhibits(HALL_FLOOR, 0x262d3b, 0xd9a441, 0);
-    exhibits.position.set(0, 0, -7.2);
-    group.add(exhibits);
+    // 初始站位：大廳前方面向後牆；從展區返回時站在該章大門前、面向大廳
+    this.camera.up.set(0, 1, 0);
+    const door = rig.doors.find((d) => d.index === fromChapter);
+    if (door) {
+      this.camera.position.set(door.x + door.nx * 2.8, this.baseEyeY, door.z + door.nz * 2.8);
+      this.yaw = Math.atan2(-door.nx, -door.nz);
+    } else {
+      this.camera.position.set(0, this.baseEyeY, 1.4);
+      this.yaw = 0;
+    }
+    this.pitch = -0.03;
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.pushHubUI('', 0);
+  }
 
-    const keyLight = new THREE.PointLight(0xffd28a, 3.2, 18, 1.4);
-    keyLight.position.set(2.5, 3.2, 2.5);
-    const rimLight = new THREE.PointLight(0x7ca6e8, 2.2, 18, 1.4);
-    rimLight.position.set(-3.5, 2.8, -3.5);
-    group.add(keyLight, rimLight);
+  private pushHubUI(prompt: string, nearIndex: number): void {
+    this.cb.onUI({
+      screen: 'lobby',
+      chapterIndex: 0,
+      chapterName: '',
+      chapterSubtitle: '',
+      chapterEra: '',
+      levelId: '',
+      levelTitle: '',
+      answerLabel: '',
+      answerLength: 0,
+      input: '',
+      status: 'idle',
+      prompt: '',
+      levelIndex: 0,
+      levelCount: 0,
+      hint: false,
+      focused: 'none',
+      hovered: 'none',
+      doorOpen: false,
+      inspecting: 'none',
+      flashlightOn: this.flashlightOn,
+      elapsedSec: 0,
+      isLastLevel: false,
+      hubPrompt: prompt,
+      hubNearIndex: nearIndex,
+    });
+  }
 
-    this.addDustMotes(group, 14, 4.5, 0, 0);
+  /** 序廳碰撞：大廳邊界 + 門洞（僅已完全開啟的門可走入）。 */
+  private isHubWalkable(x: number, z: number): boolean {
+    const rig = this.hubRig;
+    if (rig) {
+      for (const d of rig.doors) {
+        const dx = x - d.x;
+        const dz = z - d.z;
+        const depth = dx * d.nx + dz * d.nz;
+        const lateral = dx * d.nz - dz * d.nx;
+        if (Math.abs(lateral) < 1.9 && depth < 1.3) {
+          return d.open && d.progress > 0.55 && Math.abs(lateral) < 0.78 && depth > 0.12;
+        }
+      }
+    }
+    const m = HUB.margin;
+    return x > -HUB.halfW + m && x < HUB.halfW - m && z > HUB.backZ + m && z < HUB.frontZ - m;
+  }
+
+  private updateHub(dt: number, elapsed: number): void {
+    const rig = this.hubRig;
+    this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
+    rig?.update(dt, elapsed);
+
+    if (rig && !this.overlayOpen && !this.hubEntering) {
+      const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
+      const speed = 3.3 * dt;
+      const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const move = new THREE.Vector3();
+      let keyMoved = false;
+      if (this.keys.has('KeyQ')) {
+        this.yaw += 1.65 * dt;
+      }
+      if (this.keys.has('KeyE')) {
+        this.yaw -= 1.65 * dt;
+      }
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) {
+        move.add(forward);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) {
+        move.sub(forward);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) {
+        move.add(right);
+        keyMoved = true;
+      }
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) {
+        move.sub(right);
+        keyMoved = true;
+      }
+      if (axisMag > 0.05) {
+        move.addScaledVector(right, this.moveAxis.x);
+        move.addScaledVector(forward, this.moveAxis.z);
+      }
+      if (move.lengthSq() > 0.0001) {
+        const mag = keyMoved ? 1 : Math.min(1, axisMag);
+        move.normalize().multiplyScalar(speed * mag);
+        const curX = this.camera.position.x;
+        const curZ = this.camera.position.z;
+        const nx = this.isHubWalkable(curX + move.x, curZ) ? curX + move.x : curX;
+        const nz = this.isHubWalkable(nx, curZ + move.z) ? curZ + move.z : curZ;
+        this.camera.position.x = nx;
+        this.camera.position.z = nz;
+        this.bobPhase += dt * 9.5;
+        const stepIdx = Math.floor(this.bobPhase / Math.PI);
+        if (stepIdx !== this.lastStepCount) {
+          this.lastStepCount = stepIdx;
+          sfx.footstep();
+        }
+        if (!this.reducedMotion) {
+          this.camera.position.y = this.baseEyeY + Math.sin(this.bobPhase) * 0.024;
+        }
+      } else {
+        this.camera.position.y += (this.baseEyeY - this.camera.position.y) * Math.min(1, dt * 8);
+      }
+
+      // 走入已開啟的大門 -> 進入該展區
+      const cam = this.camera.position;
+      for (const d of rig.doors) {
+        if (!d.open || d.progress < 0.85) continue;
+        const dx = cam.x - d.x;
+        const dz = cam.z - d.z;
+        const depth = dx * d.nx + dz * d.nz;
+        const lateral = dx * d.nz - dz * d.nx;
+        if (Math.abs(lateral) < 0.75 && depth < 0.62) {
+          this.hubEntering = true;
+          this.keys.clear();
+          this.moveAxis = { x: 0, z: 0 };
+          sfx.door();
+          this.cb.onEnterChapter?.(d.index);
+          return;
+        }
+      }
+
+      // 準星附近的大門提示
+      let nearIdx = 0;
+      let prompt = '';
+      let bestDist = 6.5;
+      const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      for (const d of rig.doors) {
+        const tx = d.x + d.nx * 0.6 - cam.x;
+        const tz = d.z + d.nz * 0.6 - cam.z;
+        const dist = Math.hypot(tx, tz);
+        if (dist > bestDist || dist < 0.001) continue;
+        if ((tx * fwd.x + tz * fwd.z) / dist < 0.62) continue;
+        bestDist = dist;
+        nearIdx = d.index;
+        prompt = d.open
+          ? `第 ${d.index} 章 · ${d.spec.name} · 走入發光的門即可進入`
+          : d.index <= 1
+            ? `第 ${d.index} 章 · ${d.spec.name} · 大門緊閉`
+            : `第 ${d.index} 章 · ${d.spec.name} · 大門緊閉（通關第 ${d.index - 1} 章後開啟）`;
+      }
+      if (nearIdx === 0 && cam.z > -3.5 && fwd.z > 0.58) {
+        if (cam.x < -3.6) {
+          prompt = '南側西觀景落地窗 · 古埃及羅塞塔三語碑、美索不達米亞楔形泥板與波利比奧斯十炬台';
+        } else if (cam.x > 3.6) {
+          prompt = '南側東觀景落地窗 · 斯巴達密碼棒、秦漢陽陵銅虎符與阿爾貝蒂雙盤密碼日晷';
+        } else {
+          prompt = '南側全景觀景拱窗 · 聖書體方尖碑、吉薩雙金字塔烏爾塔廟與愛琴海漢塞烽火遙望';
+        }
+      }
+      const key = `${nearIdx}|${prompt}`;
+      if (key !== this.hubNearKey) {
+        this.hubNearKey = key;
+        this.pushHubUI(prompt, nearIdx);
+      }
+    }
+
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    if (this.flashlightOn) {
+      this.flashlight.position.copy(this.camera.position);
+      const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+      this.flashlightTarget.position.copy(this.camera.position).addScaledVector(lookDir, 4);
+    }
+    this.animateDust(dt);
+    this.renderer.render(this.scene, this.camera);
   }
 
   private clearRoom(): void {
     if (this.roomGroup) {
       this.scene.remove(this.roomGroup);
       this.roomGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
           obj.geometry.dispose();
           const mat = obj.material as THREE.Material | THREE.Material[];
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
           else mat.dispose();
+        } else if (obj instanceof THREE.Sprite) {
+          obj.material.dispose();
         }
       });
     }
@@ -1471,6 +2095,8 @@ export class MuseumGame {
     this.towerRig = null;
     this.showcaseMachineRig = null;
     this.showcaseClockRig = null;
+    this.showcaseDoorRig = null;
+    this.showcaseTouchPts.clear();
     this.showcaseBasePositions.clear();
     this.showcaseLastOffsets.clear();
     this.showcaseKeyLight = null;
@@ -1480,6 +2106,8 @@ export class MuseumGame {
     this.activeDeskLight = null;
     this.activeChandelierLight = null;
     this.hallFollowLight = null;
+    this.hubRig = null;
+    this.sceneryRig = null;
     this.roomGroup = new THREE.Group();
     this.scene.add(this.roomGroup);
   }
@@ -1530,9 +2158,9 @@ export class MuseumGame {
     const grandCenterX = corridorSpan / 2;
     const grandHallW = corridorSpan + BOOTH_W + 14;
 
-    this.scene.fog = new THREE.Fog(p.fog, 14, 48);
+    this.scene.fog = new THREE.Fog(p.fog, 24, 96);
 
-    // ---- 1. 橫跨全部展間的中央下沉大展廳 ----
+    // ---- 1. 橫跨全部展間的中央下沉溫室展廳（開放式後拱廊＋玻璃天窗，直通夜色庭園與城市外景） ----
     const hallFloorMat = new THREE.MeshStandardMaterial({
       map: getMarbleFloorTexture(dim(p.floor, 0.85).getHex(), Math.max(8, count * 2)),
       roughness: 0.78,
@@ -1542,14 +2170,6 @@ export class MuseumGame {
     hallFloor.rotation.x = -Math.PI / 2;
     hallFloor.position.set(grandCenterX, HALL_FLOOR, HALL_CENTER_Z);
     group.add(hallFloor);
-
-    const hallCeil = new THREE.Mesh(
-      new THREE.PlaneGeometry(grandHallW, HALL_DEPTH),
-      stdMaterial(dim(p.wall, 0.68), 0.95),
-    );
-    hallCeil.rotation.x = Math.PI / 2;
-    hallCeil.position.set(grandCenterX, WALL_H, HALL_CENTER_Z);
-    group.add(hallCeil);
 
     const hallWallMat = new THREE.MeshStandardMaterial({
       map: getWallPanelTexture(dim(p.wall, 0.82).getHex()),
@@ -1562,9 +2182,7 @@ export class MuseumGame {
     const hallRight = hallLeft.clone();
     hallRight.rotation.y = -Math.PI / 2;
     hallRight.position.x = grandCenterX + grandHallW / 2;
-    const hallBack = new THREE.Mesh(new THREE.PlaneGeometry(grandHallW, hallWallH), hallWallMat);
-    hallBack.position.set(grandCenterX, (WALL_H + HALL_FLOOR) / 2, HALL_BACK);
-    group.add(hallLeft, hallRight, hallBack);
+    group.add(hallLeft, hallRight);
 
     // 觀景窗下緣連貫石質矮牆
     const curb = new THREE.Mesh(
@@ -1601,6 +2219,27 @@ export class MuseumGame {
       ex.position.x = ax;
       group.add(ex);
     }
+
+    // 玻璃外景：夜空拱窗、光束、旗幡、吊燈籠、胸像、天球儀、絲絨圍繩與螢火蟲
+    const sceneryRig = buildHallScenery({
+      centerX: grandCenterX,
+      width: grandHallW,
+      floorY: HALL_FLOOR,
+      ceilY: WALL_H,
+      frontZ: BOOTH_D / 2,
+      backZ: HALL_BACK,
+      accent: p.accent,
+      light: p.light,
+      wall: p.wall,
+      chapter: this.chapter.index,
+      chapterName: this.chapter.name,
+      columnXs: Array.from({ length: count + 1 }, (_, i) => -BOOTH_W / 2 + i * ROOM_SPACING - 1.1),
+      roomXs: this.chapter.levels.map((_, i) => i * ROOM_SPACING),
+      roomSpan: ROOM_SPACING,
+    });
+    group.add(sceneryRig.group);
+    this.roomTextures.push(...sceneryRig.textures);
+    this.sceneryRig = sceneryRig;
 
     // 動態跟隨當前展間的 3 盞主光（維持總 PointLight 數量在 WebGL 安全範圍內）
     this.activeChandelierLight = new THREE.PointLight(p.light, 3.1, 16, 1.3);
@@ -1691,7 +2330,7 @@ export class MuseumGame {
     rearSide.rotation.y = Math.PI;
     rearSide.position.set(midX, (DOOR_H + 0.06) / 2, DOOR_Z + DOOR_W / 2);
 
-    // 下一展間入口側黃銅拱框
+    // 下一展間入口側黃銅拱框與頂冠拱心石
     const brass = stdMaterial(p.accent, 0.34, 0.78);
     const destX = startX + len;
     const dJambL = new THREE.Mesh(new THREE.BoxGeometry(0.14, DOOR_H + 0.1, 0.12), brass);
@@ -1700,6 +2339,8 @@ export class MuseumGame {
     dJambR.position.z = DOOR_Z + DOOR_W / 2 + 0.06;
     const dTop = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, DOOR_W + 0.24), brass);
     dTop.position.set(destX, DOOR_H + 0.07, DOOR_Z);
+    const dKeystone = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.18, 0.24), brass);
+    dKeystone.position.set(destX, DOOR_H + 0.13, DOOR_Z);
 
     // 過道頂部柔光燈條（自發光，無須額外 PointLight）
     const strip = new THREE.Mesh(
@@ -1713,7 +2354,7 @@ export class MuseumGame {
     );
     strip.position.set(midX, DOOR_H + 0.01, DOOR_Z);
 
-    group.add(vFloor, vCeil, frontSide, rearSide, dJambL, dJambR, dTop, strip);
+    group.add(vFloor, vCeil, frontSide, rearSide, dJambL, dJambR, dTop, dKeystone, strip);
   }
 
   private buildFinalExitAlcove(lastIndex: number): void {
@@ -1725,6 +2366,7 @@ export class MuseumGame {
     const midX = startX + len / 2;
 
     const alcoveMat = stdMaterial(dim(p.wall, 0.6), 0.85, 0.18);
+    const brass = stdMaterial(p.accent, 0.32, 0.82);
     const backGlow = new THREE.Mesh(
       new THREE.PlaneGeometry(DOOR_W, DOOR_H),
       new THREE.MeshStandardMaterial({
@@ -1736,6 +2378,16 @@ export class MuseumGame {
     );
     backGlow.rotation.y = -Math.PI / 2;
     backGlow.position.set(startX + len, DOOR_H / 2, DOOR_Z);
+
+    // 終點門廊雙側黃銅柱墩與聖印環徽（零額外光源）
+    for (const sz of [-1, 1]) {
+      const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.14, DOOR_H, 0.14), brass);
+      pilaster.position.set(startX + len - 0.08, DOOR_H / 2, DOOR_Z + sz * (DOOR_W / 2 - 0.08));
+      group.add(pilaster);
+    }
+    const sealRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.03, 12, 36), brass);
+    sealRing.rotation.y = Math.PI / 2;
+    sealRing.position.set(startX + len - 0.04, DOOR_H * 0.54, DOOR_Z);
 
     const aFloor = new THREE.Mesh(new THREE.PlaneGeometry(len, DOOR_W), alcoveMat);
     aFloor.rotation.x = -Math.PI / 2;
@@ -1749,7 +2401,7 @@ export class MuseumGame {
     aRear.rotation.y = Math.PI;
     aRear.position.set(midX, (DOOR_H + 0.04) / 2, DOOR_Z + DOOR_W / 2);
 
-    group.add(backGlow, aFloor, aCeil, aFront, aRear);
+    group.add(backGlow, sealRing, aFloor, aCeil, aFront, aRear);
   }
 
   private buildSingleRoom(roomIdx: number, preUnlocked: boolean): RoomInstance {
@@ -1811,10 +2463,21 @@ export class MuseumGame {
     fLeft.position.set(cx - 2.3, 2.12, -BOOTH_D / 2 + 0.08);
     const fRight = fLeft.clone();
     fRight.position.x = cx + 2.3;
-    const picLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 12), frameMat);
+    const picLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 1.04, 14), frameMat);
     picLamp.rotation.z = Math.PI / 2;
-    picLamp.position.set(cx, 3.16, -BOOTH_D / 2 + 0.32);
-    group.add(fTop, fBot, fLeft, fRight, picLamp);
+    picLamp.position.set(cx, 3.16, -BOOTH_D / 2 + 0.34);
+    const picWashBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.018, 0.024),
+      new THREE.MeshStandardMaterial({ color: 0xffe4aa, emissive: 0xffd27a, emissiveIntensity: 0.9, roughness: 0.2 }),
+    );
+    picWashBar.position.set(cx, 3.13, -BOOTH_D / 2 + 0.34);
+    for (const sx of [-0.36, 0.36]) {
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.28, 10), frameMat);
+      arm.rotation.x = Math.PI / 2;
+      arm.position.set(cx + sx, 3.16, -BOOTH_D / 2 + 0.2);
+      group.add(arm);
+    }
+    group.add(fTop, fBot, fLeft, fRight, picLamp, picWashBar);
 
     // ---- 2. 精雕 3D 密碼機與互動操作台 ----
     const deskMat = new THREE.MeshStandardMaterial({ color: 0x261c15, roughness: 0.65, metalness: 0.15 });
@@ -1828,6 +2491,15 @@ export class MuseumGame {
         group.add(leg);
       }
     }
+
+    const deskProps = buildDeskCuratorProps(p.accent);
+    deskProps.position.set(cx, 0.73, -BOOTH_D / 2 + 0.85);
+    group.add(deskProps);
+
+    const vitrine = buildRoomCornerVitrine(p.accent, roomIdx);
+    vitrine.position.set(cx + 2.38, 0, -2.35);
+    vitrine.rotation.y = -0.38;
+    group.add(vitrine);
 
     const machineRig = buildHeroMachine(level.machine, p.accent);
     machineRig.group.position.set(cx, 0.73, -BOOTH_D / 2 + 0.72);
@@ -1920,21 +2592,26 @@ export class MuseumGame {
     mkButton('CLR', '清除', 'clear', -edge - 0.42, '#2d1c1e', '#f87171');
     mkButton('ENTER', '提交', 'submit', edge, '#152e22', '#4ade80');
 
-    // ---- 3. 後牆全景觀景玻璃＋背光下沉大展廳導覽銘牌 ----
+    // ---- 3. 後牆全景觀景玻璃（零遮擋＋vista 互動）＋窗前斜置黃銅導覽講台與扶手 ----
     const glassH = WALL_H - HALL_FLOOR;
     const glass = new THREE.Mesh(
       new THREE.PlaneGeometry(BOOTH_W, glassH),
       new THREE.MeshStandardMaterial({
         color: 0xbfe0ea,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.14,
         roughness: 0.06,
         metalness: 0.15,
         side: THREE.DoubleSide,
+        depthWrite: false,
       }),
     );
     glass.position.set(cx, (WALL_H + HALL_FLOOR) / 2, BOOTH_D / 2);
+    glass.renderOrder = 5;
+    glass.userData.kind = 'vista';
+    glass.userData.roomIndex = roomIdx;
     group.add(glass);
+    this.interactables.push(glass);
 
     const mullionMat = stdMaterial(0x3a4656, 0.45, 0.65);
     for (const mx of [-BOOTH_W / 2, -BOOTH_W / 6, BOOTH_W / 6, BOOTH_W / 2]) {
@@ -1946,14 +2623,23 @@ export class MuseumGame {
     topBar.position.set(cx, WALL_H - 0.045, BOOTH_D / 2);
     group.add(topBar);
 
-    // 後玻璃牆背光導視與下沉大展廳介紹銘牌
+    // 窗前低矮斜置黃銅導覽講台（保留上方 y = 0.95..3.35 玻璃視野 100% 通透見景）
+    const lecternZ = BOOTH_D / 2 - 0.34;
+    const lecternFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 18), frameMat);
+    lecternFoot.position.set(cx, 0.025, lecternZ);
+    const lecternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.76, 14), frameMat);
+    lecternPost.position.set(cx, 0.38, lecternZ);
+    group.add(lecternFoot, lecternPost);
+
+    const lecternTop = new THREE.Group();
+    lecternTop.position.set(cx, 0.8, lecternZ);
+    lecternTop.rotation.set(-0.46, Math.PI, 0, 'YXZ');
+    group.add(lecternTop);
+
     const signTex = makeRearGlassSignageTexture(chapter, roomIdx, chapter.levels.length, accentHex);
     this.roomTextures.push(signTex);
-    const signW = 2.18;
-    const signH = 0.98;
-    const signY = 1.44;
-    const signZ = BOOTH_D / 2 - 0.1;
-
+    const signW = 1.46;
+    const signH = 0.66;
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissive: 0xffffff,
@@ -1963,24 +2649,23 @@ export class MuseumGame {
       metalness: 0.15,
     });
     const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), signMat);
-    signBoard.rotation.y = Math.PI;
-    signBoard.position.set(cx, signY, signZ);
-    group.add(signBoard);
+    signBoard.position.set(0, 0, 0.022);
+    signBoard.userData.kind = 'sign';
+    signBoard.userData.roomIndex = roomIdx;
+    const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.07, signH + 0.07, 0.032), frameMat);
+    lecternTop.add(signBack, signBoard);
+    this.interactables.push(signBoard);
 
-    const signBack = new THREE.Mesh(
-      new THREE.BoxGeometry(signW + 0.08, signH + 0.08, 0.035),
-      stdMaterial(0x161a22, 0.4, 0.72),
-    );
-    signBack.position.set(cx, signY, signZ + 0.022);
-    group.add(signBack);
-
-    // 玻璃銘牌四周黃銅支架與玻璃固定栓
-    for (const sx of [-1, 1]) {
-      for (const sy of [-1, 1]) {
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10), frameMat);
-        bolt.rotation.x = Math.PI / 2;
-        bolt.position.set(cx + sx * (signW / 2 - 0.06), signY + sy * (signH / 2 - 0.06), signZ + 0.055);
-        group.add(bolt);
+    // 兩側低矮黃銅觀景扶手欄杆（位於視野下方，毫不遮擋窗景）
+    const railZ = BOOTH_D / 2 - 0.16;
+    for (const sx of [-1.85, 1.85]) {
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.045, 0.045), frameMat);
+      railBar.position.set(cx + sx, 0.92, railZ);
+      group.add(railBar);
+      for (const px of [-0.72, 0.72]) {
+        const railPost = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.92, 10), frameMat);
+        railPost.position.set(cx + sx + px, 0.46, railZ);
+        group.add(railPost);
       }
     }
 
@@ -2105,7 +2790,9 @@ export class MuseumGame {
       room.status = 'ok';
       room.input = this.input;
       sfx.ok();
+      sfx.statusLampGreen();
       sfx.door();
+      sfx.doorSlideOpen();
       sfx.clockChime();
       room.clockRig?.triggerChime();
 
@@ -2116,11 +2803,16 @@ export class MuseumGame {
 
       if (!room.solvedNotified) {
         room.solvedNotified = true;
-        this.cb.onSolved(this.level.id, this.chapter.index, this.levelIndex, this.level.answer, {
-          timeSec: Math.max(1, Math.round(this.levelElapsed)),
-          attempts: this.attempts,
-          codexUnlockId: this.level.codexUnlockId,
-        });
+        const elapsedSec = Math.max(1, Math.round(this.levelElapsed));
+        if (this.isCustomMode) {
+          this.cb.onCustomSolved?.(this.level.id, elapsedSec, this.attempts);
+        } else {
+          this.cb.onSolved(this.level.id, this.chapter.index, this.levelIndex, this.level.answer, {
+            timeSec: elapsedSec,
+            attempts: this.attempts,
+            codexUnlockId: this.level.codexUnlockId,
+          });
+        }
       }
     } else {
       this.status = 'wrong';
@@ -2141,22 +2833,39 @@ export class MuseumGame {
       sfx.ok();
       this.unfocus();
       this.exitPointerLockSafe();
-      this.cb.onChapterComplete(this.chapter.index);
+      if (this.isCustomMode) {
+        this.returnToLobby();
+      } else {
+        this.cb.onChapterComplete(this.chapter.index);
+      }
     }
   }
 
   private pushUI(): void {
     if (!this.level || !this.chapter) return;
     const isLastLevel = this.levelIndex + 1 >= this.chapter.levels.length;
+    const relic = COURTYARD_CIPHER_RELICS[this.levelIndex % COURTYARD_CIPHER_RELICS.length];
+    const landmarkSpec = CHAPTER_LANDMARK_SPECS.find((s) => s.chapter === this.chapter!.index);
+    const vistaPrompt = relic
+      ? `窗外中庭：${relic.era} · ${relic.title}${
+          landmarkSpec ? `｜遠景：${landmarkSpec.leftWingTitle} · ${landmarkSpec.title} · ${landmarkSpec.rightWingTitle}` : ''
+        } · 拖曳或 Q/E 環視 · V / Esc 返回`
+      : '全景觀景窗模式 · 拖曳或 Q/E 環視玻璃外景與夜空 · 按 V / Esc 或點擊返回';
     const prompt =
       this.inspecting !== 'none'
-        ? '近距離檢視中 · 按 F 或點擊畫面返回'
+        ? this.inspecting === 'vista'
+          ? vistaPrompt
+          : this.inspecting === 'sign'
+            ? '窗前展覽資訊牌檢視中 · 按 F / Esc 或點擊畫面返回'
+            : '近距離檢視中 · 按 F / Esc 或點擊畫面返回'
         : this.focused === 'machine'
           ? '密碼輸入中 · 點擊 3D 鍵盤或直接打字，移動即可收回鍵盤'
           : this.doorOpen
-            ? isLastLevel
-              ? '綠燈已亮 · 步行穿過右側開啟大門完成本章節'
-              : '綠燈已亮 · 步行穿過右側開啟大門前往下一展間（可自由回溯）'
+            ? this.isCustomMode
+              ? '密室已開啟 · 步行穿過右側開啟大門返回工坊或大廳'
+              : isLastLevel
+                ? '綠燈已亮 · 步行穿過右側開啟大門完成本章節'
+                : '綠燈已亮 · 步行穿過右側開啟大門前往下一展間（可自由回溯）'
             : this.canFocusInput
               ? '準星已對準密碼機 · 點擊或按 E 展開 3D 機械鍵盤'
               : '對準密碼機輸入密碼 · 點擊展示牆近看 · Tab 開啟工作台';
@@ -2189,6 +2898,7 @@ export class MuseumGame {
       currentRoomIndex: this.levelIndex,
       doorStates: this.rooms.map((r) => r.doorOpen),
       keyboard3dOpen: this.keyboard3d.isOpen(),
+      isCustomLevel: this.isCustomMode,
     });
   }
 
@@ -2284,7 +2994,7 @@ export class MuseumGame {
       if (this.showcaseAutoRotate && !this.showcaseDragging && !this.reducedMotion) {
         this.showcaseYaw += dt * 0.32;
       }
-      const lookY = this.showcaseKind === 'clock' ? 1.05 : 0.48;
+      const lookY = this.showcaseKind === 'clock' ? 1.05 : this.showcaseKind === 'door' ? 1.02 : 0.48;
       const r = this.showcaseDist;
       this.camera.position.set(
         Math.sin(this.showcaseYaw) * Math.cos(this.showcasePitch) * r,
@@ -2293,7 +3003,8 @@ export class MuseumGame {
       );
       this.camera.lookAt(0, lookY, 0);
 
-      const activeGroup = this.showcaseMachineRig?.group ?? this.showcaseClockRig?.group ?? null;
+      const activeGroup =
+        this.showcaseMachineRig?.group ?? this.showcaseClockRig?.group ?? this.showcaseDoorRig?.group ?? null;
       if (activeGroup) {
         this.showcaseLastOffsets.forEach((off, obj) => {
           obj.position.sub(off);
@@ -2303,6 +3014,7 @@ export class MuseumGame {
 
       this.showcaseMachineRig?.update(dt, elapsed);
       this.showcaseClockRig?.update(dt, elapsed);
+      this.showcaseDoorRig?.update(dt, this.showcaseDoorOpen);
 
       const targetMix = this.showcaseExploded ? 1 : 0;
       if (this.reducedMotion) {
@@ -2312,7 +3024,7 @@ export class MuseumGame {
       }
 
       if (activeGroup && this.showcaseExplodeMix > 0.001) {
-        const centerY = this.showcaseKind === 'clock' ? 1.15 : 0.45;
+        const centerY = this.showcaseKind === 'clock' || this.showcaseKind === 'door' ? 1.15 : 0.45;
         const center = new THREE.Vector3(0, centerY, 0);
         const total = Math.max(1, activeGroup.children.length);
         activeGroup.children.forEach((child, idx) => {
@@ -2334,15 +3046,9 @@ export class MuseumGame {
       return;
     }
 
-    // 大廳 3D 環繞鏡頭
+    // 中央序廳：第一人稱步行，走入開啟的大門進入展區
     if (!this.chapter) {
-      this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
-      const angle = this.reducedMotion ? 0.45 : elapsed * 0.14;
-      this.camera.position.set(Math.sin(angle) * 5.4, 2.35, Math.cos(angle) * 5.4);
-      this.camera.lookAt(0, 1.35, 0);
-      this.towerRig?.update(dt, elapsed, false);
-      this.animateDust(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.updateHub(dt, elapsed);
       return;
     }
 
@@ -2387,6 +3093,36 @@ export class MuseumGame {
       this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
       this.yaw += shortestAngleDelta(this.yaw, Math.PI / 2) * Math.min(1, dt * 8);
       this.pitch += (0 - this.pitch) * Math.min(1, dt * 8);
+    } else if (this.inspecting === 'sign') {
+      const targetPos = new THREE.Vector3(cx, 1.24, BOOTH_D / 2 - 1.06);
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      this.yaw += shortestAngleDelta(this.yaw, Math.PI) * Math.min(1, dt * 8);
+      this.pitch += (-0.44 - this.pitch) * Math.min(1, dt * 8);
+    } else if (this.inspecting === 'vista') {
+      const targetPos = new THREE.Vector3(cx, 1.72, BOOTH_D / 2 - 0.28);
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      const panKey =
+        this.keys.has('KeyQ') ||
+        this.keys.has('KeyE') ||
+        this.keys.has('ArrowLeft') ||
+        this.keys.has('ArrowRight') ||
+        this.keys.has('ArrowUp') ||
+        this.keys.has('ArrowDown');
+      if (panKey) this.vistaAligning = false;
+      if (this.vistaAligning) {
+        const a = Math.min(1, dt * 8);
+        this.yaw += shortestAngleDelta(this.yaw, Math.PI) * a;
+        this.pitch += (0.05 - this.pitch) * a;
+        if (Math.abs(shortestAngleDelta(this.yaw, Math.PI)) < 0.015 && Math.abs(0.05 - this.pitch) < 0.015) {
+          this.vistaAligning = false;
+        }
+      } else if (!this.overlayOpen) {
+        if (this.keys.has('KeyQ') || this.keys.has('ArrowLeft')) this.yaw += 1.65 * dt;
+        if (this.keys.has('KeyE') || this.keys.has('ArrowRight')) this.yaw -= 1.65 * dt;
+        if (this.keys.has('ArrowUp')) this.pitch += 1.15 * dt;
+        if (this.keys.has('ArrowDown')) this.pitch -= 1.15 * dt;
+      }
+      this.pitch = Math.max(-0.55, Math.min(0.88, this.pitch));
     } else if (this.inspectReturning) {
       const alpha = Math.min(1, dt * 10);
       this.camera.position.lerp(this.savedCamPos, alpha);
@@ -2412,6 +3148,12 @@ export class MuseumGame {
       }
     } else if (!this.overlayOpen && this.focused !== 'machine') {
       const speed = 2.85 * dt;
+      if (this.keys.has('KeyQ')) {
+        this.yaw += 1.65 * dt;
+      }
+      if (this.keys.has('KeyE') && !this.canFocusInput) {
+        this.yaw -= 1.65 * dt;
+      }
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
       const move = new THREE.Vector3();
@@ -2466,8 +3208,13 @@ export class MuseumGame {
         this.camera.position.z = resolvedZ;
 
         this.idleTimer = 0;
+        this.bobPhase += dt * 9.5;
+        const stepIdx = Math.floor(this.bobPhase / Math.PI);
+        if (stepIdx !== this.lastStepCount) {
+          this.lastStepCount = stepIdx;
+          sfx.footstep();
+        }
         if (!this.reducedMotion) {
-          this.bobPhase += dt * 9.5;
           this.camera.position.y = this.baseEyeY + Math.sin(this.bobPhase) * 0.024;
         }
       } else {
@@ -2571,6 +3318,7 @@ export class MuseumGame {
     }
 
     this.towerRig?.update(dt, elapsed, this.hintActive);
+    this.sceneryRig?.update(dt, elapsed);
     this.animateDust(dt);
 
     if (!this.hintActive && this.status === 'idle' && this.idleTimer > 60) {
@@ -2601,6 +3349,8 @@ export class MuseumGame {
     cancelAnimationFrame(this.raf);
     sfx.stopAmbient();
     this.exitPointerLockSafe();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
