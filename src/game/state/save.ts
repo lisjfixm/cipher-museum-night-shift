@@ -7,6 +7,7 @@ import { ACHIEVEMENTS, evaluateAchievements } from '../data/achievements';
 
 const SAVE_KEY_V2 = 'cipher-museum-save-v2';
 const SAVE_KEY_V1 = 'cipher-museum-save-v1';
+const SAVE_KEY_V2_BACKUP = 'cipher-museum-save-v2-backup';
 
 export interface SaveData {
   version: 2;
@@ -63,7 +64,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
   sensitivity: 1.0,
   fov: 68,
   quality: 'high',
+  autoQuality: true,
   reducedMotion: false,
+  highContrast: false,
+  largeText: false,
   sfxVolume: 0.8,
   ambientVolume: 0.45,
   muted: false,
@@ -71,6 +75,14 @@ export const DEFAULT_SETTINGS: GameSettings = {
 
 const INITIAL_CODEX = CODEX_ENTRIES.filter((e) => !e.unlockByLevel).map((e) => e.id);
 const VALID_CODEX_IDS = new Set(CODEX_ENTRIES.map((e) => e.id));
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
 
 export function createDefaultSave(): SaveData {
   return {
@@ -109,7 +121,7 @@ export function createDefaultSave(): SaveData {
     speedrunBest: {},
     workshopCreated: 0,
     workshopSolved: [],
-    settings: { ...DEFAULT_SETTINGS },
+    settings: { ...DEFAULT_SETTINGS, reducedMotion: prefersReducedMotion() },
   };
 }
 
@@ -171,14 +183,27 @@ function getStorage(): Storage | null {
   }
 }
 
+/** 讀取並驗證存檔 JSON；資料損壞或結構不符時回傳 null，由呼叫端改用備份槽。 */
+function readValidSave(storage: Storage, key: string): Partial<SaveData> | null {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SaveData> | null;
+    if (!parsed || typeof parsed !== 'object' || !parsed.records || !parsed.unlocked) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function loadSave(): SaveData {
   const storage = getStorage();
   const base = createDefaultSave();
   if (!storage) return base;
   try {
-    const rawV2 = storage.getItem(SAVE_KEY_V2);
+    const rawV2 = readValidSave(storage, SAVE_KEY_V2) ?? readValidSave(storage, SAVE_KEY_V2_BACKUP);
     if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<SaveData>;
+      const parsed = rawV2 as Partial<SaveData>;
       return {
         ...base,
         ...parsed,
@@ -235,6 +260,8 @@ export function persistSave(data: SaveData): void {
   const storage = getStorage();
   if (!storage) return;
   try {
+    const previous = storage.getItem(SAVE_KEY_V2);
+    if (previous && readValidSave(storage, SAVE_KEY_V2)) storage.setItem(SAVE_KEY_V2_BACKUP, previous);
     storage.setItem(SAVE_KEY_V2, JSON.stringify(data));
   } catch {
     // 隱私模式或配額滿時不阻斷遊玩
@@ -452,7 +479,8 @@ export function exportSaveBackup(data: SaveData): string {
   return `CMSAVE-${btoa(bin)}`;
 }
 
-export function importSaveBackup(raw: string): SaveData | null {
+/** 解析備份碼但不寫入儲存空間；格式無效回傳 null。 */
+export function parseSaveBackup(raw: string): SaveData | null {
   try {
     const clean = raw.trim();
     const b64 = clean.startsWith('CMSAVE-') ? clean.slice(7) : clean;
@@ -480,11 +508,16 @@ export function importSaveBackup(raw: string): SaveData | null {
       workshopSolved: parsed.workshopSolved ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
     };
-    persistSave(merged);
     return merged;
   } catch {
     return null;
   }
+}
+
+export function importSaveBackup(raw: string): SaveData | null {
+  const merged = parseSaveBackup(raw);
+  if (merged) persistSave(merged);
+  return merged;
 }
 
 /** 判斷第 chapterIndex 章大門與地圖是否已開啟：第 1 章恆開，其餘須具存檔進度或前一章全數通關。 */

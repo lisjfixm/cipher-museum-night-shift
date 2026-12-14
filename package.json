@@ -9,7 +9,8 @@
     "build:single": "node tools/build-single.mjs",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/*.test.ts"
+    "test": "tsx --test src/game/*.test.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "react": "^19.0.1",
@@ -17,6 +18,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
