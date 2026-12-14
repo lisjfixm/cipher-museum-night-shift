@@ -4,7 +4,8 @@
 // 矩陣／數論（Nihilist / Hill 2×2 / RSA）、全息光學／旋轉格柵（Grille / Four-Square / ADFGX）、
 // 複合解密流水線（Multi-Stage Pipeline）與夜班筆記。
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDialogA11y } from './useDialogA11y';
 import type { PuzzleLevel } from '../game/types';
 import {
   a1z26Decrypt,
@@ -330,6 +331,8 @@ export function WorkbenchDrawer({
   onPipelineUsed,
   onClose,
 }: Props) {
+  const drawerRef = useRef<HTMLElement>(null);
+  useDialogA11y(drawerRef);
   const [tab, setTab] = useState<WorkbenchTab>(() => defaultTabForLevel(level));
   const [shift, setShift] = useState(3);
   const [vigKey, setVigKey] = useState(() => String(level.payload?.key ?? 'KEY'));
@@ -553,7 +556,7 @@ export function WorkbenchDrawer({
   };
 
   return (
-    <aside className="cm-drawer" aria-label="密碼學工作台">
+    <aside className="cm-drawer" role="dialog" aria-label="密碼學工作台" ref={drawerRef}>
       <div className="cm-drawer-head">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="sliders" size={18} style={{ color: 'var(--brass-bright)' }} />

@@ -123,8 +123,12 @@ export interface ChapterDef {
 export interface GameSettings {
   sensitivity: number;
   fov: number;
-  quality: 'high' | 'balanced';
+  quality: 'high' | 'balanced' | 'low';
+  /** 偵測到持續低幀率時自動降一級畫質。 */
+  autoQuality: boolean;
   reducedMotion: boolean;
+  highContrast: boolean;
+  largeText: boolean;
   sfxVolume: number;
   ambientVolume: number;
   muted: boolean;

@@ -1,8 +1,15 @@
-# 密碼博物館夜班（Night Shift at the Cipher Museum）v2.4.0
+# 密碼博物館夜班（Night Shift at the Cipher Museum）v2.5.0
 
 **Grand Royal Curator & Quantum Horology Edition**
 
 一款以 Three.js 與 React 19 打造的 3D 第一人稱密碼學解謎遊戲。午夜零時，巡視實體連通的密碼博物館九大展區，親手操作高精度 3D 歷史密碼儀與立體彈出式機械鍵盤，從報社活版隱寫一路步行穿越至冷戰電傳截聽室、量子光學密碼殿堂與全息暗房，破譯 63 道經典、流密碼、矩陣線性代數、數論與光學格柵複合密碼謎題。
+
+## v2.5.0 改善輪
+
+- **視覺與氛圍**：UnrealBloom 輝光後處理與 PBR 環境反射；九章各自專屬建築語彙（展間結構、天花、牆面裝置與動態機構）；序廳地面光池與氛圍層。
+- **無障礙與設定**：控制台對話框焦點環遊／Esc 還原焦點；高對比、大字體模式；自動偵測低幀率並逐級降畫質。
+- **存檔穩健性**：主存檔損壞時自動改用備援槽；備份碼拆分為解析與寫入兩階段；設定向下相容舊存檔。
+- **自動化**：新增 Playwright E2E（對話框焦點、解題存檔、損壞存檔備援）與單元測試 51 項。
 
 ## v2.4.0 核心亮點
 
@@ -30,6 +37,7 @@ React 19 · Vite 8 · TypeScript 7 · Three.js 0.187；全程序化幾何、材�
 npm install
 npm run lint     # tsc --noEmit
 npm test         # tsx --test src/game/*.test.ts
+npm run test:e2e # Playwright 無頭瀏覽器端到端
 VITE_BASE=/cipher-museum-night-shift/ npm run build
 npm run build:single   # 產出自包含離線單檔 HTML
 ```

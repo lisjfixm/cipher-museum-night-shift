@@ -3,6 +3,15 @@ import type { ChapterDef, GameSettings, MachineKind, PuzzleLevel } from '../type
 import { normalize } from '../crypto/cipher';
 import { drawToolWall } from '../data/toolData';
 import { sfx } from '../audio/sfx';
+import { PostFX, applyStudioEnvironment } from './postfx';
+import { buildLobbyAtmosphere, type LobbyAtmosphere } from './lobbyAtmosphere';
+import {
+  DEFAULT_ATMOSPHERE,
+  buildBoothArchitecture,
+  buildHallArchitecture,
+  chapterAtmosphere,
+  type ChapterArch,
+} from './chapterArchitecture';
 import {
   disposeAllCachedTextures,
   getLetterTileTexture,
@@ -37,7 +46,7 @@ import {
 import { CHAPTERS } from '../data/chapters';
 
 export type MachineStatus = 'idle' | 'wrong' | 'ok';
-export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'sign' | 'vista' | 'submit' | 'back' | 'clear';
+export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'sign' | 'vista' | 'prop' | 'submit' | 'back' | 'clear';
 export type ShowcaseKind = MachineKind | 'clock' | 'door';
 
 export interface LevelUIState {
@@ -59,6 +68,8 @@ export interface LevelUIState {
   hint: boolean;
   focused: InteractKind;
   hovered: InteractKind;
+  /** 指向章節專屬互動物件時的提示文字。 */
+  propLabel?: string;
   doorOpen: boolean;
   inspecting: 'none' | 'wall' | 'tool' | 'sign' | 'vista';
   flashlightOn: boolean;
@@ -97,6 +108,8 @@ interface GameCallbacks {
   onCustomSolved?: (levelId: string, timeSec: number, attempts: number) => void;
   /** 玩家在序廳走入已開啟的大門。 */
   onEnterChapter?: (chapterIndex: number) => void;
+  /** 連續約 4 秒平均幀時間過高時通知上層降低畫質。 */
+  onLowFps?: () => void;
 }
 
 interface CorridorDoorRig {
@@ -543,6 +556,7 @@ export class MuseumGame {
   private status: MachineStatus = 'idle';
   private focused: InteractKind = 'none';
   private hovered: InteractKind = 'none';
+  private hoveredPropLabel = '';
   private canFocusInput = false;
   private attempts = 0;
   private levelElapsed = 0;
@@ -664,6 +678,7 @@ export class MuseumGame {
       keyboard3dOpen: this.keyboard3d?.isOpen() ?? false,
       focused: this.focused,
       hovered: this.hovered,
+      propLabel: this.hoveredPropLabel,
       input: this.input,
       interactables: this.interactables.length,
       status: this.status,
@@ -682,8 +697,10 @@ export class MuseumGame {
       this.camera.updateProjectionMatrix();
     }
     if (this.renderer) {
-      const cap = settings.quality === 'high' ? 2 : 1.25;
+      const cap = settings.quality === 'high' ? 2 : settings.quality === 'balanced' ? 1.25 : 1;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      this.postfx?.setPixelRatio(this.renderer.getPixelRatio());
+      this.bloomEnabled = settings.quality === 'high';
     }
     sfx.configure({
       sfxVolume: settings.sfxVolume,
@@ -740,6 +757,9 @@ export class MuseumGame {
     const corridorDir = new THREE.DirectionalLight(0xffe7bd, 0.75);
     corridorDir.position.set(12, 16, 8);
     this.scene.add(hemi, ambient, corridorDir);
+    this.disposeEnvironment = applyStudioEnvironment(this.renderer, this.scene);
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, w, h);
+    this.postfx.setPixelRatio(this.renderer.getPixelRatio());
 
     // 隨身手電筒 SpotLight
     this.flashlight = new THREE.SpotLight(0xfff1d0, 0, 14, Math.PI / 5.5, 0.5, 1.4);
@@ -763,6 +783,7 @@ export class MuseumGame {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.postfx?.setSize(w, h);
   };
 
   private bindEvents(): void {
@@ -1676,6 +1697,10 @@ export class MuseumGame {
         return;
       }
       const kind = (obj.userData.kind as InteractKind) ?? 'none';
+      if (kind === 'prop') {
+        (obj.userData.use as (() => void) | undefined)?.();
+        return;
+      }
       if (kind === 'machine') {
         this.focusMachine();
         return;
@@ -1855,7 +1880,8 @@ export class MuseumGame {
     this.hubEntering = false;
     this.hubNearKey = '';
     const group = this.roomGroup!;
-    this.scene.fog = new THREE.Fog(0x0b0e14, 26, 88);
+    this.scene.fog = new THREE.Fog(0x101727, 18, 74);
+    this.scene.environmentIntensity = 0.3;
 
     const specs = CHAPTERS.map((c) => ({
       index: c.index,
@@ -1887,6 +1913,10 @@ export class MuseumGame {
     const right = new THREE.PointLight(0xffd6a0, 2.4, 26, 1.3);
     right.position.set(9, HUB.wallH - 1.5, -12);
     group.add(center, left, right);
+    const atmosphere = buildLobbyAtmosphere(specs.map((sp) => sp.accent));
+    group.add(atmosphere.group);
+    this.roomTextures.push(...atmosphere.textures);
+    this.lobbyAtmosphere = atmosphere;
     this.addDustMotes(group, 26, HUB.wallH - 0.6, 0, -8);
 
     // 初始站位：大廳前方面向後牆；從展區返回時站在該章大門前、面向大廳
@@ -1955,6 +1985,7 @@ export class MuseumGame {
     const rig = this.hubRig;
     this.keyboard3d.update(dt, this.camera.aspect, this.reducedMotion);
     rig?.update(dt, elapsed);
+    this.lobbyAtmosphere?.update(elapsed, this.reducedMotion);
 
     if (rig && !this.overlayOpen && !this.hubEntering) {
       const axisMag = Math.hypot(this.moveAxis.x, this.moveAxis.z);
@@ -2071,7 +2102,7 @@ export class MuseumGame {
       this.flashlightTarget.position.copy(this.camera.position).addScaledVector(lookDir, 4);
     }
     this.animateDust(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   }
 
   private clearRoom(): void {
@@ -2090,6 +2121,11 @@ export class MuseumGame {
     }
     for (const tex of this.roomTextures) tex.dispose();
     this.roomTextures = [];
+    this.lobbyAtmosphere = null;
+    this.chapterArchs = [];
+    this.scene.environmentIntensity = 0.42;
+    this.renderer.toneMappingExposure = DEFAULT_ATMOSPHERE.exposure;
+    this.postfx?.setBloom(DEFAULT_ATMOSPHERE.bloomStrength, DEFAULT_ATMOSPHERE.bloomThreshold);
     this.interactables = [];
     this.rooms = [];
     this.towerRig = null;
@@ -2158,7 +2194,10 @@ export class MuseumGame {
     const grandCenterX = corridorSpan / 2;
     const grandHallW = corridorSpan + BOOTH_W + 14;
 
-    this.scene.fog = new THREE.Fog(p.fog, 24, 96);
+    const atmos = chapterAtmosphere(this.chapter.index);
+    this.scene.fog = new THREE.Fog(p.fog, atmos.fogNear, atmos.fogFar);
+    this.renderer.toneMappingExposure = atmos.exposure;
+    this.postfx?.setBloom(atmos.bloomStrength, atmos.bloomThreshold);
 
     // ---- 1. 橫跨全部展間的中央下沉溫室展廳（開放式後拱廊＋玻璃天窗，直通夜色庭園與城市外景） ----
     const hallFloorMat = new THREE.MeshStandardMaterial({
@@ -2209,9 +2248,23 @@ export class MuseumGame {
     }
 
     // 中央星盤塔＋沿大展廳分布的典藏展品群，讓每一間展間後窗皆有壯闊景深
-    this.towerRig = buildAstrolabeTower(HALL_FLOOR, p.wall, p.accent);
-    this.towerRig.group.position.set(grandCenterX, 0, HALL_CENTER_Z);
-    group.add(this.towerRig.group);
+    if (this.chapter.index === 6) {
+      this.towerRig = buildAstrolabeTower(HALL_FLOOR, p.wall, p.accent);
+      this.towerRig.group.position.set(grandCenterX, 0, HALL_CENTER_Z);
+      group.add(this.towerRig.group);
+    }
+    const hallArch = buildHallArchitecture(this.chapter.index, {
+      centerX: grandCenterX,
+      floorY: HALL_FLOOR,
+      ceilY: WALL_H,
+      zNear: BOOTH_D / 2,
+      zFar: HALL_BACK,
+      accent: p.accent,
+      wall: p.wall,
+    });
+    group.add(hallArch.group);
+    this.roomTextures.push(...hallArch.textures);
+    this.chapterArchs.push(hallArch);
 
     const exhibitAnchors = count >= 5 ? [0, grandCenterX, corridorSpan] : [grandCenterX];
     for (const ax of exhibitAnchors) {
@@ -2431,6 +2484,19 @@ export class MuseumGame {
     boothCeil.rotation.x = Math.PI / 2;
     boothCeil.position.set(cx, WALL_H, 0);
     group.add(boothCeil);
+
+    const boothArch = buildBoothArchitecture(chapter.index, { accent: p.accent, wall: p.wall, light: p.light });
+    boothArch.group.position.x = cx;
+    group.add(boothArch.group);
+    this.roomTextures.push(...boothArch.textures);
+    this.chapterArchs.push(boothArch);
+    for (const it of boothArch.interactives) {
+      it.hit.userData.kind = 'prop';
+      it.hit.userData.propLabel = it.label;
+      it.hit.userData.use = it.use;
+      it.hit.userData.roomIndex = roomIdx;
+      this.interactables.push(it.hit);
+    }
 
     const beamMat = stdMaterial(dim(p.wall, 0.55), 0.85, 0.12);
     for (const offset of [-1.8, 0, 1.8]) {
@@ -2889,6 +2955,7 @@ export class MuseumGame {
       hint: this.hintActive,
       focused: this.focused,
       hovered: this.hovered,
+      propLabel: this.hoveredPropLabel,
       doorOpen: this.doorOpen,
       inspecting: this.inspecting,
       flashlightOn: this.flashlightOn,
@@ -2983,10 +3050,46 @@ export class MuseumGame {
     }
   }
 
+  private postfx: PostFX | null = null;
+  private lobbyAtmosphere: LobbyAtmosphere | null = null;
+  private chapterArchs: ChapterArch[] = [];
+  private disposeEnvironment: (() => void) | null = null;
+  private bloomEnabled = true;
+
+  private renderFrame(): void {
+    if (this.postfx && this.bloomEnabled) this.postfx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private frameAccum = 0;
+  private frameCount = 0;
+  private slowWindows = 0;
+
+  private trackFrameTime(rawDt: number): void {
+    if (document.hidden || rawDt > 0.5) {
+      this.frameAccum = 0;
+      this.frameCount = 0;
+      return;
+    }
+    this.frameAccum += rawDt;
+    this.frameCount += 1;
+    if (this.frameAccum < 2) return;
+    const avg = this.frameAccum / this.frameCount;
+    this.frameAccum = 0;
+    this.frameCount = 0;
+    this.slowWindows = avg > 0.034 ? this.slowWindows + 1 : 0;
+    if (this.slowWindows >= 2) {
+      this.slowWindows = 0;
+      this.cb.onLowFps?.();
+    }
+  }
+
   private loop = (): void => {
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
     const elapsed = this.clock.elapsedTime;
+    this.trackFrameTime(rawDt);
 
     // 360° 3D 模型鑑賞室鏡頭與機械結構拆解視圖（Exploded View）
     if (this.showcaseMode) {
@@ -3042,7 +3145,7 @@ export class MuseumGame {
       }
 
       this.animateDust(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return;
     }
 
@@ -3282,8 +3385,10 @@ export class MuseumGame {
         ? ((hit.userData.action ?? hit.userData.kind ?? 'none') as InteractKind)
         : 'none';
       const nextCanFocus = this.computeCanFocusInput();
-      if (nextHover !== this.hovered || nextCanFocus !== this.canFocusInput) {
+      const nextPropLabel = nextHover === 'prop' ? String(hit?.userData.propLabel ?? '') : '';
+      if (nextHover !== this.hovered || nextCanFocus !== this.canFocusInput || nextPropLabel !== this.hoveredPropLabel) {
         this.hovered = nextHover;
+        this.hoveredPropLabel = nextPropLabel;
         this.canFocusInput = nextCanFocus;
         this.pushUI();
       }
@@ -3319,6 +3424,7 @@ export class MuseumGame {
 
     this.towerRig?.update(dt, elapsed, this.hintActive);
     this.sceneryRig?.update(dt, elapsed);
+    for (const arch of this.chapterArchs) arch.update(elapsed, this.reducedMotion);
     this.animateDust(dt);
 
     if (!this.hintActive && this.status === 'idle' && this.idleTimer > 60) {
@@ -3331,7 +3437,7 @@ export class MuseumGame {
       this.pushUI();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   };
 
   private animateDust(dt: number): void {
@@ -3364,6 +3470,8 @@ export class MuseumGame {
     this.keyboard3d?.dispose();
     this.clearRoom();
     disposeAllCachedTextures();
+    this.postfx?.dispose();
+    this.disposeEnvironment?.();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

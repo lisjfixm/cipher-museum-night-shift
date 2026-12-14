@@ -704,7 +704,13 @@ export function buildHub(specs: HubDoorSpec[], initialOpen: boolean[]): HubRig {
   const floorTex = getMarbleFloorTexture(0x272d3f, 7);
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.3, metalness: 0.22 }),
+    new THREE.MeshPhysicalMaterial({
+      map: floorTex,
+      roughness: 0.42,
+      metalness: 0.2,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.32,
+    }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, 0, centerZ);

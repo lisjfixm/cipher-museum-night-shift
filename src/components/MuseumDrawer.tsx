@@ -11,7 +11,7 @@ import type {
   WorkshopAlgo,
   WorkshopPuzzleSpec,
 } from '../game/types';
-import { exportSaveBackup, importSaveBackup, isChapterUnlocked, type SaveData } from '../game/state/save';
+import { exportSaveBackup, importSaveBackup, isChapterUnlocked, parseSaveBackup, type SaveData } from '../game/state/save';
 import { CHAPTERS } from '../game/data/chapters';
 import { CODEX_ENTRIES } from '../game/data/codex';
 import { ACHIEVEMENTS } from '../game/data/achievements';
@@ -27,6 +27,7 @@ import {
 import { isAnswerEqual } from '../game/crypto/cipher';
 import { sfx } from '../game/audio/sfx';
 import { Icon, type IconName } from './Icons';
+import { useDialogA11y } from './useDialogA11y';
 
 export type DrawerTab = 'map' | 'challenge' | 'workshop' | 'codex' | 'achievements' | 'settings';
 
@@ -83,6 +84,10 @@ export function MuseumDrawer({
   onClose,
 }: Props) {
   const [tab, setTab] = useState<DrawerTab>(initialTab);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(dialogRef);
+  const backupFileRef = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<SaveData | null>(null);
 
   // ---- 標準／每日挑戰狀態 ----
   const [challengeMode, setChallengeMode] = useState<ChallengeMode>('daily');
@@ -265,7 +270,7 @@ export function MuseumDrawer({
 
   return (
     <div className="cm-modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="cm-modal" role="dialog" aria-label="夜班控制台">
+      <div className="cm-modal" role="dialog" aria-modal="true" aria-label="夜班控制台" ref={dialogRef}>
         <div className="cm-drawer-head">
           <div className="cm-tabs">
             {(
@@ -1178,8 +1183,44 @@ export function MuseumDrawer({
                   >
                     流暢節能
                   </button>
+                  <button
+                    className={`cm-tab ${save.settings.quality === 'low' ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ quality: 'low' })}
+                  >
+                    省電
+                  </button>
                 </div>
               </div>
+
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', gap: 12 }}>
+                <span style={{ fontSize: 13 }}>幀率過低時自動降低畫質</span>
+                <input
+                  type="checkbox"
+                  checked={save.settings.autoQuality}
+                  onChange={(e) => onUpdateSettings({ autoQuality: e.target.checked })}
+                  style={{ width: 18, height: 18, accentColor: '#d9a441' }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', gap: 12 }}>
+                <span style={{ fontSize: 13 }}>高對比介面（加強文字與邊框對比）</span>
+                <input
+                  type="checkbox"
+                  checked={save.settings.highContrast}
+                  onChange={(e) => onUpdateSettings({ highContrast: e.target.checked })}
+                  style={{ width: 18, height: 18, accentColor: '#d9a441' }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', gap: 12 }}>
+                <span style={{ fontSize: 13 }}>放大介面文字</span>
+                <input
+                  type="checkbox"
+                  checked={save.settings.largeText}
+                  onChange={(e) => onUpdateSettings({ largeText: e.target.checked })}
+                  style={{ width: 18, height: 18, accentColor: '#d9a441' }}
+                />
+              </label>
 
               <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
                 <span style={{ fontSize: 13 }}>降低動態效果（關閉步行搖晃、震動與鏡頭環繞）</span>
@@ -1214,13 +1255,51 @@ export function MuseumDrawer({
                     onClick={() => {
                       const code = exportSaveBackup(save);
                       setBackupInput(code);
-                      navigator.clipboard?.writeText(code).catch(() => undefined);
                       sfx.click();
-                      setBackupMsg('已產生並複製完整存檔備份碼！');
+                      if (navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(code).then(
+                          () => setBackupMsg('已產生並複製完整存檔備份碼！'),
+                          () => setBackupMsg('已產生備份碼，但無法自動複製，請手動複製下方文字或改用下載檔案。'),
+                        );
+                      } else {
+                        setBackupMsg('已產生備份碼，請手動複製下方文字或改用下載檔案。');
+                      }
                     }}
                   >
                     <Icon name="copy" size={13} /> 匯出並複製備份碼
                   </button>
+                  <button
+                    className="cm-btn"
+                    style={{ fontSize: 12 }}
+                    onClick={() => {
+                      const blob = new Blob([exportSaveBackup(save)], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `cipher-museum-save-${new Date().toISOString().slice(0, 10)}.cmsave.txt`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      sfx.click();
+                      setBackupMsg('已下載存檔備份檔。');
+                    }}
+                  >
+                    下載備份檔
+                  </button>
+                  <button className="cm-btn" style={{ fontSize: 12 }} onClick={() => backupFileRef.current?.click()}>
+                    選擇備份檔
+                  </button>
+                  <input
+                    ref={backupFileRef}
+                    type="file"
+                    accept=".txt,text/plain"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      file.text().then((text) => setBackupInput(text.trim()));
+                    }}
+                  />
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -1232,11 +1311,10 @@ export function MuseumDrawer({
                   <button
                     className="cm-btn"
                     onClick={() => {
-                      const restored = importSaveBackup(backupInput);
+                      const restored = parseSaveBackup(backupInput);
                       if (restored) {
-                        sfx.ok();
-                        onSaveReplaced?.(restored);
-                        setBackupMsg('存檔還原成功！');
+                        setPendingImport(restored);
+                        setBackupMsg('備份碼有效。確認後將覆蓋目前進度（系統會自動保留上一份存檔作為備援）。');
                       } else {
                         sfx.error();
                         setBackupMsg('備份碼格式不正確，還原失敗。');
@@ -1246,6 +1324,30 @@ export function MuseumDrawer({
                     匯入還原
                   </button>
                 </div>
+                {pendingImport && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="cm-btn danger"
+                      onClick={() => {
+                        const restored = importSaveBackup(backupInput);
+                        setPendingImport(null);
+                        if (restored) {
+                          sfx.ok();
+                          onSaveReplaced?.(restored);
+                          setBackupMsg('存檔還原成功！');
+                        } else {
+                          sfx.error();
+                          setBackupMsg('還原失敗。');
+                        }
+                      }}
+                    >
+                      確認覆蓋目前進度
+                    </button>
+                    <button className="cm-btn" onClick={() => setPendingImport(null)}>
+                      取消
+                    </button>
+                  </div>
+                )}
                 {backupMsg && <div style={{ fontSize: 12, color: 'var(--brass-bright)' }}>{backupMsg}</div>}
               </div>
 
