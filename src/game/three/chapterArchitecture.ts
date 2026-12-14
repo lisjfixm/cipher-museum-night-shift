@@ -1,13 +1,21 @@
 import * as THREE from 'three';
+import { sfx } from '../audio/sfx';
 
 /**
  * 九大展區的專屬建築語彙：每章有各自的展間結構、天花、牆面裝置、動態機構與展廳地標，
  * 不再只是色調不同。全部為程序化幾何與自發光材質（不新增 PointLight），輝光由後處理負責。
  */
 
+export interface Interactive {
+  hit: THREE.Mesh;
+  label: string;
+  use: () => void;
+}
+
 export interface ChapterArch {
   group: THREE.Group;
   textures: THREE.Texture[];
+  interactives: Interactive[];
   update: (elapsed: number, reducedMotion: boolean) => void;
 }
 
@@ -43,12 +51,16 @@ export function chapterAtmosphere(chapter: number): ChapterAtmosphere {
   return ATMOSPHERES[chapter] ?? DEFAULT_ATMOSPHERE;
 }
 
-type Anim = (t: number) => void;
+type Anim = (t: number, dt: number) => void;
 
 interface Build {
   group: THREE.Group;
   anims: Anim[];
   textures: THREE.Texture[];
+  interactives: Interactive[];
+  /** 最近一次 update 的時間（秒），供互動回呼計時。 */
+  now: number;
+  reduced: boolean;
 }
 
 interface BoothOpts {
@@ -121,6 +133,19 @@ function gearGeometry(r: number, teeth: number, depth: number): THREE.ExtrudeGeo
   const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
   geo.translate(0, 0, -depth / 2);
   return geo;
+}
+
+function addProxy(
+  b: Build,
+  size: [number, number, number],
+  pos: [number, number, number],
+  label: string,
+  use: () => void,
+): void {
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(...pos);
+  b.group.add(hit);
+  b.interactives.push({ hit, label, use });
 }
 
 function canvasTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -197,6 +222,50 @@ function boothPrinting(o: BoothOpts, b: Build): void {
     bulb.position.set(x, 2.7, -0.7);
     g.add(shade, bulb);
   }
+
+  const iron = std(0x23262c, 0.5, 0.75);
+  const press = new THREE.Group();
+  press.position.set(2.2, 0, 2.3);
+  press.add(box(0.9, 0.7, 0.6, iron, 0, 0.35, 0));
+  press.add(box(0.08, 0.7, 0.08, iron, -0.4, 1.05, -0.2), box(0.08, 0.7, 0.08, iron, 0.4, 1.05, -0.2));
+  const platen = box(0.7, 0.07, 0.5, std(o.accent, 0.4, 0.7), 0, 0.95, 0.05);
+  press.add(platen);
+  const leverPivot = new THREE.Group();
+  leverPivot.position.set(0.48, 1.2, -0.2);
+  leverPivot.add(box(0.8, 0.05, 0.05, iron, 0.4, 0, 0));
+  leverPivot.add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), std(0x6b4a22, 0.5, 0.3)));
+  leverPivot.children[1].position.set(0.8, 0, 0);
+  press.add(leverPivot);
+  const sheetTex = canvasTexture(128, 160, (ctx) => {
+    ctx.fillStyle = '#f1e8d2';
+    ctx.fillRect(0, 0, 128, 160);
+    ctx.fillStyle = '#1b1610';
+    for (let i = 0; i < 9; i += 1) ctx.fillRect(14, 18 + i * 14, 70 + ((i * 37) % 40), 5);
+  });
+  b.textures.push(sheetTex);
+  const printed = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.44), new THREE.MeshStandardMaterial({ map: sheetTex, roughness: 0.9, side: THREE.DoubleSide }));
+  printed.rotation.x = -Math.PI / 2;
+  printed.position.set(0, 0.72, 0.1);
+  printed.visible = false;
+  press.add(printed);
+  g.add(press);
+  let pressAt = -10;
+  b.anims.push(() => {
+    const p = (b.now - pressAt) / 1.3;
+    if (p < 0 || p > 1) {
+      if (p > 1) leverPivot.rotation.z = 0;
+      return;
+    }
+    const s = Math.sin(p * Math.PI);
+    leverPivot.rotation.z = -s * 0.9;
+    platen.position.y = 0.95 - s * 0.2;
+    printed.visible = p > 0.45;
+    printed.position.z = 0.1 + Math.max(0, p - 0.45) * 0.9;
+  });
+  addProxy(b, [1.3, 1.6, 0.9], [2.4, 0.8, 2.3], '拉動手壓印刷機拉桿', () => {
+    pressAt = b.now;
+    sfx.keycapPress();
+  });
 }
 
 /** 第 2 章「移」古羅馬碑廊：凹槽壁柱、藻井天花、火盆。 */
@@ -232,9 +301,17 @@ function boothRoman(o: BoothOpts, b: Build): void {
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.46, 10), glow(0xff9a3c, 2.6));
     flame.position.set(x, 1.1, z);
     g.add(bowl, flame);
-    b.anims.push((t) => {
+    let lit = true;
+    let level = 1;
+    b.anims.push((t, dt) => {
+      level += ((lit ? 1 : 0) - level) * Math.min(1, dt * 6);
       const f = 1 + Math.sin(t * 11 + x) * 0.12 + Math.sin(t * 17.3 + z) * 0.08;
-      flame.scale.set(1 / f, f, 1 / f);
+      flame.visible = level > 0.03;
+      flame.scale.set(level / f, level * f + 0.001, level / f);
+    });
+    addProxy(b, [0.7, 1.4, 0.7], [x, 0.7, z], '點燃／熄滅火盆', () => {
+      lit = !lit;
+      sfx.click();
     });
   }
 }
@@ -285,6 +362,51 @@ function boothScriptorium(o: BoothOpts, b: Build): void {
     });
     chand.rotation.y = t * 0.1;
   });
+
+  const wood = std(0x4a3722, 0.8);
+  const lectern = new THREE.Group();
+  lectern.position.set(-2.2, 0, 2.4);
+  lectern.add(cyl(0.07, 0.12, 1.0, wood, 0, 0.5, 0, 10));
+  const desk = new THREE.Group();
+  desk.position.y = 1.05;
+  desk.rotation.x = -0.45;
+  desk.add(box(0.8, 0.05, 0.6, wood, 0, 0, 0));
+  const pageTex = canvasTexture(128, 160, (ctx) => {
+    ctx.fillStyle = '#e7dcb8';
+    ctx.fillRect(0, 0, 128, 160);
+    ctx.fillStyle = '#3a2a16';
+    for (let i = 0; i < 10; i += 1) ctx.fillRect(12, 14 + i * 14, 60 + ((i * 53) % 44), 3);
+    ctx.fillStyle = '#9a2f2a';
+    ctx.fillRect(12, 12, 18, 18);
+  });
+  b.textures.push(pageTex);
+  const pageMat = new THREE.MeshStandardMaterial({ map: pageTex, roughness: 0.92, side: THREE.DoubleSide });
+  for (const sx of [-1, 1]) {
+    const pg = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.46), pageMat);
+    pg.rotation.x = -Math.PI / 2;
+    pg.position.set(sx * 0.18, 0.04, 0);
+    desk.add(pg);
+  }
+  const flipPivot = new THREE.Group();
+  flipPivot.position.set(0, 0.05, 0);
+  const flipPage = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.46), pageMat);
+  flipPage.rotation.x = -Math.PI / 2;
+  flipPage.position.x = 0.18;
+  flipPivot.add(flipPage);
+  desk.add(flipPivot);
+  lectern.add(desk);
+  g.add(lectern);
+  let target = 0;
+  let angle = 0;
+  b.anims.push((_t, dt) => {
+    angle += (target - angle) * Math.min(1, dt * 5);
+    flipPivot.rotation.z = angle * Math.PI;
+    flipPage.position.y = Math.sin(angle * Math.PI) * 0.03;
+  });
+  addProxy(b, [1.0, 1.4, 0.9], [-2.2, 0.8, 2.4], '翻動手抄本', () => {
+    target = target === 0 ? 1 : 0;
+    sfx.click();
+  });
   void o;
 }
 
@@ -293,6 +415,8 @@ function boothClockwork(o: BoothOpts, b: Build): void {
   const g = b.group;
   const brass = new THREE.MeshStandardMaterial({ color: 0xc89a3c, roughness: 0.32, metalness: 0.9 });
   const steel = new THREE.MeshStandardMaterial({ color: 0x8e96a3, roughness: 0.38, metalness: 0.85 });
+  let boostEnd = -1;
+  const boost = () => Math.max(0, (boostEnd - b.now) / 3);
   const addGear = (x: number, y: number, z: number, r: number, teeth: number, dir: number, mat: THREE.Material) => {
     const pivot = new THREE.Group();
     pivot.position.set(x, y, z);
@@ -300,8 +424,10 @@ function boothClockwork(o: BoothOpts, b: Build): void {
     const m = new THREE.Mesh(gearGeometry(r, teeth, 0.08), mat);
     pivot.add(m);
     g.add(pivot);
-    b.anims.push((t) => {
-      m.rotation.z = t * 0.35 * dir * (12 / teeth);
+    let ang = 0;
+    b.anims.push((_t, dt) => {
+      if (!b.reduced) ang += dt * 0.35 * dir * (12 / teeth) * (1 + 6 * boost());
+      m.rotation.z = ang;
     });
   };
   addGear(-3.0, 1.9, -1.9, 0.9, 24, 1, brass);
@@ -316,7 +442,11 @@ function boothClockwork(o: BoothOpts, b: Build): void {
   pendulum.add(bob);
   g.add(pendulum);
   b.anims.push((t) => {
-    pendulum.rotation.z = Math.sin(t * 1.9) * 0.32;
+    pendulum.rotation.z = Math.sin(t * 1.9) * (0.32 + 0.5 * boost());
+  });
+  addProxy(b, [0.8, 2.0, 0.8], [2.2, 2.3, 2.2], '推動擺錘', () => {
+    boostEnd = b.now + 3;
+    sfx.clockChime();
   });
   for (const x of [-2.7, 2.7]) {
     const pipe = cyl(0.06, 0.06, 6.0, brass, x, 3.1, 0, 12);
@@ -365,6 +495,31 @@ function boothVault(o: BoothOpts, b: Build): void {
     g.add(box(0.05, 0.08, 6.2, bars, i * 0.55, 3.24, 0));
     g.add(box(6.2, 0.08, 0.05, bars, 0, 3.2, i * 0.55));
   }
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xe3b23c, roughness: 0.22, metalness: 1, emissive: 0x6b4a08, emissiveIntensity: 0.6 });
+  const drawerCells: [number, number][] = [[4, 1], [2, 3], [5, 4]];
+  for (const [r, c] of drawerCells) {
+    const y = 0.55 + r * 0.4;
+    const z = -2.75 + c * 0.52;
+    const drawer = new THREE.Group();
+    drawer.position.set(-2.9, y, z);
+    drawer.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.42), new THREE.MeshStandardMaterial({ color: 0x7b828d, roughness: 0.3, metalness: 0.9 })));
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.3), goldMat);
+    bar.position.set(0.12, 0.05, 0);
+    bar.visible = false;
+    drawer.add(bar);
+    g.add(drawer);
+    let open = false;
+    let amount = 0;
+    b.anims.push((_t, dt) => {
+      amount += ((open ? 1 : 0) - amount) * Math.min(1, dt * 6);
+      drawer.position.x = -2.9 + amount * 0.3;
+      bar.visible = amount > 0.4;
+    });
+    addProxy(b, [0.6, 0.36, 0.48], [-2.75, y, z], '拉開保險箱抽屜', () => {
+      open = !open;
+      sfx.doorSlideOpen();
+    });
+  }
   const beacon = new THREE.Group();
   beacon.position.set(2.85, 2.7, 2.5);
   beacon.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 12), glow(0xff3b30, 2.4)));
@@ -399,11 +554,14 @@ function boothObservatory(o: BoothOpts, b: Build): void {
   }
   const sg = new THREE.BufferGeometry();
   sg.setAttribute('position', new THREE.Float32BufferAttribute(stars, 3));
-  g.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 0.022, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const starMat = new THREE.PointsMaterial({ color: 0xcfe0ff, size: 0.022, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+  g.add(new THREE.Points(sg, starMat));
   const lg = new THREE.BufferGeometry();
   lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-  g.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: o.accent, transparent: true, opacity: 0.5 })));
-  const slit = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 6), additive(0xaecbff, 0.45));
+  const lineMat = new THREE.LineBasicMaterial({ color: o.accent, transparent: true, opacity: 0.5 });
+  g.add(new THREE.LineSegments(lg, lineMat));
+  const slitMat = additive(0xaecbff, 0.45);
+  const slit = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 6), slitMat);
   slit.rotation.x = Math.PI / 2;
   slit.position.set(0.5, 3.33, 0);
   g.add(slit);
@@ -419,12 +577,26 @@ function boothObservatory(o: BoothOpts, b: Build): void {
   }
   armillary.add(new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 12), glow(o.accent, 1.4)));
   g.add(armillary);
-  b.anims.push((t) => {
+  let reveal = false;
+  let rv = 0;
+  let spin = 0;
+  b.anims.push((t, dt) => {
+    rv += ((reveal ? 1 : 0) - rv) * Math.min(1, dt * 3);
+    if (!b.reduced) spin += dt * (1 + 5 * rv);
+    lineMat.opacity = 0.5 + 0.5 * rv;
+    slitMat.opacity = 0.45 + 0.4 * rv;
+    starMat.size = 0.022 + 0.02 * rv * (0.7 + 0.3 * Math.sin(t * 6));
     rings.forEach((rg, i) => {
-      rg.rotation.y = t * (0.4 + i * 0.22);
-      rg.rotation.x = i * 0.9 + t * 0.12 * (i + 1);
+      rg.rotation.y = spin * (0.4 + i * 0.22);
+      rg.rotation.x = i * 0.9 + spin * 0.12 * (i + 1);
     });
   });
+  const useReveal = () => {
+    reveal = !reveal;
+    sfx.statusLampGreen();
+  };
+  addProxy(b, [0.9, 1.8, 0.9], [-2.4, 0.9, 2.4], '觀測星象：點亮星座連線', useReveal);
+  addProxy(b, [1.0, 1.9, 1.0], [2.5, 0.95, 2.4], '觀測星象：點亮星座連線', useReveal);
   const scope = new THREE.Group();
   scope.position.set(2.5, 0, 2.4);
   for (const a of [0, 2.1, 4.2]) {
@@ -461,16 +633,22 @@ function boothTeletype(o: BoothOpts, b: Build): void {
   g.add(leds);
   const rnd = seeded(7);
   let last = -1;
+  let burstEnd = -1;
+  const bursting = () => b.now < burstEnd;
   b.anims.push((t) => {
-    if (t - last < 0.18 || !leds.instanceColor) return;
+    if (t - last < (bursting() ? 0.06 : 0.18) || !leds.instanceColor) return;
     last = t;
     const c = new THREE.Color();
     for (let i = 0; i < ledCount; i += 1) {
-      const on = rnd() > 0.35;
-      c.setHex(colors[i % 4]).multiplyScalar(on ? 1.6 : 0.12);
+      const on = rnd() > (bursting() ? 0.05 : 0.35);
+      c.setHex(colors[i % 4]).multiplyScalar(on ? (bursting() ? 2.2 : 1.6) : 0.12);
       leds.setColorAt(i, c);
     }
     leds.instanceColor.needsUpdate = true;
+  });
+  addProxy(b, [1.0, 2.4, 2.6], [-2.7, 1.2, -1.5], '啟動電傳截聽', () => {
+    burstEnd = b.now + 3.5;
+    sfx.keycapPress();
   });
   const tubeMats: THREE.MeshStandardMaterial[] = [];
   for (const x of [-1.6, 0, 1.6]) {
@@ -480,6 +658,8 @@ function boothTeletype(o: BoothOpts, b: Build): void {
   }
   b.anims.push((t) => {
     tubeMats[1].emissiveIntensity = 2.0 * (Math.sin(t * 31) > -0.9 ? 1 : 0.2) * (0.85 + 0.15 * Math.sin(t * 3));
+    tubeMats[0].emissiveIntensity = bursting() ? 3.4 : 2.0;
+    tubeMats[2].emissiveIntensity = bursting() ? 3.4 : 2.0;
   });
   const tex = canvasTexture(64, 512, (ctx) => {
     ctx.fillStyle = '#e8dfc4';
@@ -499,7 +679,11 @@ function boothTeletype(o: BoothOpts, b: Build): void {
       }
     }
   });
+  tex.wrapT = THREE.RepeatWrapping;
   b.textures.push(tex);
+  b.anims.push((_t, dt) => {
+    if (bursting() && !b.reduced) tex.offset.y -= dt * 1.6;
+  });
   const tape = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 1.8), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, side: THREE.DoubleSide }));
   const tapePivot = new THREE.Group();
   tapePivot.position.set(2.2, 3.3, 2.3);
@@ -530,9 +714,15 @@ function boothQuantum(o: BoothOpts, b: Build): void {
   laser(6.2, 0x2fd0ff, 1.2, 3.1, 0, Math.PI / 2, Math.PI / 2);
   laser(6.2, 0xff4fd8, -1.3, 2.9, 0, Math.PI / 2, Math.PI / 2 - 0.05);
   laser(7.0, 0x9a7bff, 0, 3.0, 0, Math.PI / 4, Math.PI / 2);
+  let collapseAt = -10;
+  const flash = () => {
+    const d = b.now - collapseAt;
+    return d > 0.5 && d < 1.1 ? 1 - Math.abs(d - 0.75) / 0.35 : 0;
+  };
   b.anims.push((t) => {
+    const f = Math.max(0, flash());
     laserMats.forEach((mat, i) => {
-      mat.opacity = 0.4 + 0.25 * Math.sin(t * 2.2 + i * 1.3);
+      mat.opacity = Math.min(1, 0.4 + 0.25 * Math.sin(t * 2.2 + i * 1.3) + 0.5 * f);
     });
   });
   const orbitCenter = new THREE.Group();
@@ -548,10 +738,17 @@ function boothQuantum(o: BoothOpts, b: Build): void {
   }
   g.add(orbitCenter);
   b.anims.push((t) => {
+    const d = b.now - collapseAt;
+    const radius = d < 0 || d > 1.6 ? 1 : d < 0.5 ? 1 - d / 0.5 : d < 0.7 ? 0 : (d - 0.7) / 0.9;
     orbs.forEach((orb, i) => {
       const a = t * (0.9 + i * 0.35) + (i * Math.PI * 2) / 3;
-      orb.position.set(Math.cos(a) * 0.62, Math.sin(a * 1.3) * 0.12, Math.sin(a) * 0.62);
+      orb.position.set(Math.cos(a) * 0.62 * radius, Math.sin(a * 1.3) * 0.12 * radius, Math.sin(a) * 0.62 * radius);
     });
+    orbitCenter.scale.setScalar(1 + 0.35 * Math.max(0, flash()));
+  });
+  addProxy(b, [1.6, 1.4, 1.6], [0, 2.6, 1.9], '測量光球：使其坍縮', () => {
+    collapseAt = b.now;
+    sfx.ok();
   });
   for (const [x, z] of [[-2.85, 2.85], [2.85, 2.85], [-2.85, -2.85]] as [number, number][]) {
     const tube = cyl(0.13, 0.13, 3.1, new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.3 }), x, 1.55, z, 18);
@@ -589,20 +786,45 @@ function boothHologram(o: BoothOpts, b: Build): void {
     [-2.5, 1.6, -1.4, 0xa58bff],
     [0, 2.95, 1.9, 0x35e0ff],
   ];
+  const makeGeometry = (mode: number, r: number): THREE.BufferGeometry => {
+    switch (mode) {
+      case 1:
+        return new THREE.OctahedronGeometry(r * 1.1, 0);
+      case 2:
+        return new THREE.TorusKnotGeometry(r * 0.75, 0.07, 56, 8);
+      case 3:
+        return new THREE.DodecahedronGeometry(r, 0);
+      default:
+        return new THREE.IcosahedronGeometry(r, 1);
+    }
+  };
+  let holoMode = 0;
+  let pop = 0;
   spots.forEach(([x, y, z, color], i) => {
-    const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3 - i * 0.02, 1), new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const mesh = new THREE.Mesh(makeGeometry(0, 0.3 - i * 0.02), new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
     mesh.position.set(x, y, z);
     g.add(mesh);
     shapes.push({ mesh, base: y, speed: 0.5 + i * 0.17 });
+    addProxy(b, [0.8, 0.8, 0.8], [x, y, z], '切換全息投影形體', () => {
+      holoMode = (holoMode + 1) % 4;
+      shapes.forEach((s, k) => {
+        s.mesh.geometry.dispose();
+        s.mesh.geometry = makeGeometry(holoMode, 0.3 - k * 0.02);
+      });
+      pop = 1;
+      sfx.click();
+    });
   });
   const scan = new THREE.Mesh(new THREE.PlaneGeometry(6, 0.05), additive(o.accent, 0.5));
   scan.position.set(0, 1.5, -3.0);
   g.add(scan);
   b.anims.push((t) => {
+    pop = Math.max(0, pop - 0.03);
     shapes.forEach((s, i) => {
       s.mesh.rotation.x = t * s.speed;
       s.mesh.rotation.y = t * s.speed * 1.3;
       s.mesh.position.y = s.base + Math.sin(t * 0.9 + i) * 0.08;
+      s.mesh.scale.setScalar(1 + 0.6 * pop * pop);
     });
     scan.position.y = 0.3 + ((t * 0.35) % 1) * 2.9;
   });
@@ -622,14 +844,19 @@ const BOOTH_BUILDERS: Record<number, (o: BoothOpts, b: Build) => void> = {
 
 /** 以展間中心為原點（x、z 範圍 ±3.1，地面 y=0）的章節專屬結構，呼叫端需把 group 移到該展間的 cx。 */
 export function buildBoothArchitecture(chapter: number, opts: BoothOpts): ChapterArch {
-  const build: Build = { group: new THREE.Group(), anims: [], textures: [] };
+  const build: Build = { group: new THREE.Group(), anims: [], textures: [], interactives: [], now: 0, reduced: false };
   BOOTH_BUILDERS[chapter]?.(opts, build);
+  let last = 0;
   return {
     group: build.group,
     textures: build.textures,
+    interactives: build.interactives,
     update(elapsed, reduced) {
-      if (reduced) return;
-      for (const a of build.anims) a(elapsed);
+      const dt = Math.min(0.1, Math.max(0, elapsed - last));
+      last = elapsed;
+      build.now = elapsed;
+      build.reduced = reduced;
+      for (const a of build.anims) a(reduced ? 0 : elapsed, dt);
     },
   };
 }
@@ -918,15 +1145,16 @@ const HALL_BUILDERS: Record<number, (o: HallArchOpts, b: Build, z: number) => vo
 };
 
 export function buildHallArchitecture(chapter: number, opts: HallArchOpts): ChapterArch {
-  const build: Build = { group: new THREE.Group(), anims: [], textures: [] };
+  const build: Build = { group: new THREE.Group(), anims: [], textures: [], interactives: [], now: 0, reduced: false };
   const z = opts.zNear + (opts.zFar - opts.zNear) * 0.55;
   HALL_BUILDERS[chapter]?.(opts, build, z);
   return {
     group: build.group,
     textures: build.textures,
+    interactives: build.interactives,
     update(elapsed, reduced) {
       if (reduced) return;
-      for (const a of build.anims) a(elapsed);
+      for (const a of build.anims) a(elapsed, 0.016);
     },
   };
 }

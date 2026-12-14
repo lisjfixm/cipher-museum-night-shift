@@ -188,8 +188,10 @@ function getCuratorRank(stars: number, maxStars: number): { title: string; nextA
   return { title: '見習夜班巡檢員', nextAt: 25, pct };
 }
 
-function hoverLabel(kind: InteractKind, doorOpen: boolean): string {
+function hoverLabel(kind: InteractKind, doorOpen: boolean, propLabel = ''): string {
   switch (kind) {
+    case 'prop':
+      return propLabel ? `點擊互動：${propLabel}` : '';
     case 'machine':
       return '點擊操作密碼機';
     case 'wall':
@@ -654,7 +656,7 @@ export default function GameView() {
   const maxStars = totalLevels * 3;
   const rank = getCuratorRank(totalStars, maxStars);
   const activeToast = toastQueue[0] ? ACHIEVEMENTS.find((a) => a.id === toastQueue[0]) : null;
-  const ctxLabel = hoverLabel(ui.hovered, ui.doorOpen);
+  const ctxLabel = hoverLabel(ui.hovered, ui.doorOpen, ui.propLabel);
   const activeShowcaseMeta = SHOWCASE_MODELS.find((m) => m.kind === showcaseKind) ?? SHOWCASE_MODELS[0];
 
   const unlockedCodexTitle = useMemo(() => {

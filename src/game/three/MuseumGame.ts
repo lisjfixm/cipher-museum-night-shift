@@ -46,7 +46,7 @@ import {
 import { CHAPTERS } from '../data/chapters';
 
 export type MachineStatus = 'idle' | 'wrong' | 'ok';
-export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'sign' | 'vista' | 'submit' | 'back' | 'clear';
+export type InteractKind = 'none' | 'machine' | 'door' | 'tool' | 'wall' | 'sign' | 'vista' | 'prop' | 'submit' | 'back' | 'clear';
 export type ShowcaseKind = MachineKind | 'clock' | 'door';
 
 export interface LevelUIState {
@@ -68,6 +68,8 @@ export interface LevelUIState {
   hint: boolean;
   focused: InteractKind;
   hovered: InteractKind;
+  /** 指向章節專屬互動物件時的提示文字。 */
+  propLabel?: string;
   doorOpen: boolean;
   inspecting: 'none' | 'wall' | 'tool' | 'sign' | 'vista';
   flashlightOn: boolean;
@@ -554,6 +556,7 @@ export class MuseumGame {
   private status: MachineStatus = 'idle';
   private focused: InteractKind = 'none';
   private hovered: InteractKind = 'none';
+  private hoveredPropLabel = '';
   private canFocusInput = false;
   private attempts = 0;
   private levelElapsed = 0;
@@ -675,6 +678,7 @@ export class MuseumGame {
       keyboard3dOpen: this.keyboard3d?.isOpen() ?? false,
       focused: this.focused,
       hovered: this.hovered,
+      propLabel: this.hoveredPropLabel,
       input: this.input,
       interactables: this.interactables.length,
       status: this.status,
@@ -1693,6 +1697,10 @@ export class MuseumGame {
         return;
       }
       const kind = (obj.userData.kind as InteractKind) ?? 'none';
+      if (kind === 'prop') {
+        (obj.userData.use as (() => void) | undefined)?.();
+        return;
+      }
       if (kind === 'machine') {
         this.focusMachine();
         return;
@@ -2482,6 +2490,13 @@ export class MuseumGame {
     group.add(boothArch.group);
     this.roomTextures.push(...boothArch.textures);
     this.chapterArchs.push(boothArch);
+    for (const it of boothArch.interactives) {
+      it.hit.userData.kind = 'prop';
+      it.hit.userData.propLabel = it.label;
+      it.hit.userData.use = it.use;
+      it.hit.userData.roomIndex = roomIdx;
+      this.interactables.push(it.hit);
+    }
 
     const beamMat = stdMaterial(dim(p.wall, 0.55), 0.85, 0.12);
     for (const offset of [-1.8, 0, 1.8]) {
@@ -2940,6 +2955,7 @@ export class MuseumGame {
       hint: this.hintActive,
       focused: this.focused,
       hovered: this.hovered,
+      propLabel: this.hoveredPropLabel,
       doorOpen: this.doorOpen,
       inspecting: this.inspecting,
       flashlightOn: this.flashlightOn,
@@ -3369,8 +3385,10 @@ export class MuseumGame {
         ? ((hit.userData.action ?? hit.userData.kind ?? 'none') as InteractKind)
         : 'none';
       const nextCanFocus = this.computeCanFocusInput();
-      if (nextHover !== this.hovered || nextCanFocus !== this.canFocusInput) {
+      const nextPropLabel = nextHover === 'prop' ? String(hit?.userData.propLabel ?? '') : '';
+      if (nextHover !== this.hovered || nextCanFocus !== this.canFocusInput || nextPropLabel !== this.hoveredPropLabel) {
         this.hovered = nextHover;
+        this.hoveredPropLabel = nextPropLabel;
         this.canFocusInput = nextCanFocus;
         this.pushUI();
       }
