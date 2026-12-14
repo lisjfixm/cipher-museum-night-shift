@@ -1341,3 +1341,83 @@
     top: 52px;
   }
 }
+
+/* v2.5 無障礙：鍵盤焦點環、高對比模式、放大文字 */
+.cm-root button:focus-visible,
+.cm-root input:focus-visible,
+.cm-root select:focus-visible,
+.cm-root textarea:focus-visible,
+.cm-root [role="dialog"]:focus-visible,
+.cm-root [tabindex]:focus-visible {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 2px;
+}
+
+.cm-hc {
+  --glass-bg: rgba(0, 0, 0, 0.94);
+  --glass-strong: rgba(0, 0, 0, 0.98);
+  --glass-border: rgba(255, 224, 140, 0.9);
+  --glass-border-strong: #ffe08c;
+  --ivory: #ffffff;
+  --muted: rgba(255, 255, 255, 0.88);
+  --brass: #ffcc4d;
+  --brass-bright: #ffe08c;
+}
+
+.cm-hc .cm-btn,
+.cm-hc .cm-icon-btn,
+.cm-hc .cm-pill,
+.cm-hc .cm-key,
+.cm-hc .cm-slot {
+  border-color: #ffe08c;
+  background: #000;
+  color: #fff;
+}
+
+.cm-hc .cm-btn.primary {
+  background: #ffcc4d;
+  color: #000;
+}
+
+.cm-large-text .cm-drawer,
+.cm-large-text .cm-modal,
+.cm-large-text .cm-prompt-chip,
+.cm-large-text .cm-door-banner {
+  zoom: 1.15;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-root * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* v2.5 畫面質感：電影式暗角與細緻顆粒，增加景深與氛圍 */
+.cm-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  background:
+    radial-gradient(ellipse at 50% 46%, rgba(0, 0, 0, 0) 52%, rgba(3, 5, 10, 0.55) 100%),
+    linear-gradient(to bottom, rgba(242, 201, 110, 0.04), rgba(0, 0, 0, 0) 30%);
+}
+
+.cm-hc.cm-root::after {
+  display: none;
+}
+
+/* 窄螢幕：頂部工具列換成兩列後，展間進度條與解鎖通知須移到其下方，避免互相覆蓋 */
+@media (max-width: 640px) {
+  .cm-corridor-strip {
+    top: calc(max(8px, env(safe-area-inset-top)) + 96px);
+    max-width: calc(100vw - 24px);
+    overflow: hidden;
+  }
+  .cm-door-banner {
+    top: calc(max(8px, env(safe-area-inset-top)) + 136px);
+  }
+}

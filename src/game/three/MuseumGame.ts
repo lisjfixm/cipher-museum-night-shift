@@ -3,6 +3,7 @@ import type { ChapterDef, GameSettings, MachineKind, PuzzleLevel } from '../type
 import { normalize } from '../crypto/cipher';
 import { drawToolWall } from '../data/toolData';
 import { sfx } from '../audio/sfx';
+import { PostFX, applyStudioEnvironment } from './postfx';
 import {
   disposeAllCachedTextures,
   getLetterTileTexture,
@@ -97,6 +98,8 @@ interface GameCallbacks {
   onCustomSolved?: (levelId: string, timeSec: number, attempts: number) => void;
   /** 玩家在序廳走入已開啟的大門。 */
   onEnterChapter?: (chapterIndex: number) => void;
+  /** 連續約 4 秒平均幀時間過高時通知上層降低畫質。 */
+  onLowFps?: () => void;
 }
 
 interface CorridorDoorRig {
@@ -682,8 +685,10 @@ export class MuseumGame {
       this.camera.updateProjectionMatrix();
     }
     if (this.renderer) {
-      const cap = settings.quality === 'high' ? 2 : 1.25;
+      const cap = settings.quality === 'high' ? 2 : settings.quality === 'balanced' ? 1.25 : 1;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      this.postfx?.setPixelRatio(this.renderer.getPixelRatio());
+      this.bloomEnabled = settings.quality === 'high';
     }
     sfx.configure({
       sfxVolume: settings.sfxVolume,
@@ -740,6 +745,9 @@ export class MuseumGame {
     const corridorDir = new THREE.DirectionalLight(0xffe7bd, 0.75);
     corridorDir.position.set(12, 16, 8);
     this.scene.add(hemi, ambient, corridorDir);
+    this.disposeEnvironment = applyStudioEnvironment(this.renderer, this.scene);
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, w, h);
+    this.postfx.setPixelRatio(this.renderer.getPixelRatio());
 
     // 隨身手電筒 SpotLight
     this.flashlight = new THREE.SpotLight(0xfff1d0, 0, 14, Math.PI / 5.5, 0.5, 1.4);
@@ -763,6 +771,7 @@ export class MuseumGame {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.postfx?.setSize(w, h);
   };
 
   private bindEvents(): void {
@@ -2071,7 +2080,7 @@ export class MuseumGame {
       this.flashlightTarget.position.copy(this.camera.position).addScaledVector(lookDir, 4);
     }
     this.animateDust(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   }
 
   private clearRoom(): void {
@@ -2983,10 +2992,44 @@ export class MuseumGame {
     }
   }
 
+  private postfx: PostFX | null = null;
+  private disposeEnvironment: (() => void) | null = null;
+  private bloomEnabled = true;
+
+  private renderFrame(): void {
+    if (this.postfx && this.bloomEnabled) this.postfx.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private frameAccum = 0;
+  private frameCount = 0;
+  private slowWindows = 0;
+
+  private trackFrameTime(rawDt: number): void {
+    if (document.hidden || rawDt > 0.5) {
+      this.frameAccum = 0;
+      this.frameCount = 0;
+      return;
+    }
+    this.frameAccum += rawDt;
+    this.frameCount += 1;
+    if (this.frameAccum < 2) return;
+    const avg = this.frameAccum / this.frameCount;
+    this.frameAccum = 0;
+    this.frameCount = 0;
+    this.slowWindows = avg > 0.034 ? this.slowWindows + 1 : 0;
+    if (this.slowWindows >= 2) {
+      this.slowWindows = 0;
+      this.cb.onLowFps?.();
+    }
+  }
+
   private loop = (): void => {
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
     const elapsed = this.clock.elapsedTime;
+    this.trackFrameTime(rawDt);
 
     // 360° 3D 模型鑑賞室鏡頭與機械結構拆解視圖（Exploded View）
     if (this.showcaseMode) {
@@ -3042,7 +3085,7 @@ export class MuseumGame {
       }
 
       this.animateDust(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
       return;
     }
 
@@ -3331,7 +3374,7 @@ export class MuseumGame {
       this.pushUI();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   };
 
   private animateDust(dt: number): void {
@@ -3364,6 +3407,8 @@ export class MuseumGame {
     this.keyboard3d?.dispose();
     this.clearRoom();
     disposeAllCachedTextures();
+    this.postfx?.dispose();
+    this.disposeEnvironment?.();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

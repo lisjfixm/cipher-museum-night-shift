@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import {
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import type {
   MuseumGame,
-  type InteractKind,
-  type LevelUIState,
-  type ShowcaseCameraPreset,
-  type ShowcaseKind,
-  type ShowcaseLightingMode,
+  InteractKind,
+  LevelUIState,
+  ShowcaseCameraPreset,
+  ShowcaseKind,
+  ShowcaseLightingMode,
 } from '../game/three/MuseumGame';
 import type { PuzzleLevel } from '../game/types';
 import { CHAPTERS } from '../game/data/chapters';
@@ -29,8 +29,10 @@ import {
 } from '../game/state/save';
 import { sfx } from '../game/audio/sfx';
 import { Icon, MuseumEmblem, type IconName } from './Icons';
-import { WorkbenchDrawer } from './WorkbenchDrawer';
-import { MuseumDrawer, type DrawerTab } from './MuseumDrawer';
+import type { DrawerTab } from './MuseumDrawer';
+
+const WorkbenchDrawer = lazy(() => import('./WorkbenchDrawer').then((m) => ({ default: m.WorkbenchDrawer })));
+const MuseumDrawer = lazy(() => import('./MuseumDrawer').then((m) => ({ default: m.MuseumDrawer })));
 import '../styles/atelier.css';
 
 const initialUI: LevelUIState = {
@@ -217,6 +219,7 @@ export default function GameView() {
   const hiddenInputRef = useRef<HTMLInputElement>(null);
 
   const [ui, setUi] = useState<LevelUIState>(initialUI);
+  const [gameReady, setGameReady] = useState(false);
   const [save, setSave] = useState<SaveData>(() => loadSave());
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -305,9 +308,19 @@ export default function GameView() {
   }, [ui.levelId]);
 
   useEffect(() => {
-    if (!hostRef.current) return;
-    const game = new MuseumGame(hostRef.current, {
+    const host = hostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    let game: MuseumGame | null = null;
+    void import('../game/three/MuseumGame').then(({ MuseumGame: GameClass }) => {
+      if (cancelled) return;
+      game = new GameClass(host, {
       onUI: setUi,
+      onLowFps: () =>
+        setSave((prev) => {
+          if (!prev.settings.autoQuality || prev.settings.quality === 'low') return prev;
+          return updateSettings(prev, { quality: prev.settings.quality === 'high' ? 'balanced' : 'low' });
+        }),
       onSolved: (levelId, chapter, levelIndex, answer, meta) => {
         setSave((prev) => {
           const res = markSolved(prev, levelId, chapter, levelIndex, answer, {
@@ -357,19 +370,23 @@ export default function GameView() {
         triggerFlag('walkedBetweenRooms');
         if (isBacktrack) triggerFlag('backtrackedRoom');
       },
+      });
+      game.applySettings(save.settings);
+      gameRef.current = game;
+      setGameReady(true);
     });
-    game.applySettings(save.settings);
-    gameRef.current = game;
     return () => {
-      game.dispose();
+      cancelled = true;
+      game?.dispose();
       gameRef.current = null;
+      setGameReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pushAchievementToasts, triggerFlag]);
 
   useEffect(() => {
     gameRef.current?.applySettings(save.settings);
-  }, [save.settings]);
+  }, [save.settings, gameReady]);
 
   // 依存檔同步序廳 9 扇大門的開關與 7 顆過樑進度燈
   useEffect(() => {
@@ -378,12 +395,12 @@ export default function GameView() {
       (c) => c.levels.filter((l) => Boolean(save.records[l.id]) || Boolean(save.solved[l.id])).length,
     );
     gameRef.current?.setHubDoors(flags, counts);
-  }, [save]);
+  }, [save, gameReady]);
 
   useEffect(() => {
     const anyOverlay = workbenchOpen || drawerTab !== null || completedChapter !== null || customSolvedInfo !== null;
     gameRef.current?.setOverlayOpen(anyOverlay);
-  }, [workbenchOpen, drawerTab, completedChapter, customSolvedInfo]);
+  }, [workbenchOpen, drawerTab, completedChapter, customSolvedInfo, gameReady]);
 
   // 行動端禁用系統原生鍵盤自動彈出，改以遊戲內 3D 機械鍵盤與內建虛擬鍵盤操作
 
@@ -414,7 +431,8 @@ export default function GameView() {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement;
       const typingInDom = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-      if (e.key === 'Tab' && ui.screen === 'level') {
+      const insideDialog = el instanceof HTMLElement && el.closest('[role="dialog"], [aria-modal="true"], .cm-drawer') !== null;
+      if (e.key === 'Tab' && ui.screen === 'level' && !insideDialog && drawerTab === null) {
         e.preventDefault();
         toggleWorkbench();
         return;
@@ -647,7 +665,9 @@ export default function GameView() {
   const currentStarsEarned = ui.status === 'ok' ? (save.records[ui.levelId]?.stars ?? computeStars(hintTier)) : 0;
 
   return (
-    <div className="cm-root">
+    <div
+      className={`cm-root${save.settings.highContrast ? ' cm-hc' : ''}${save.settings.largeText ? ' cm-large-text' : ''}`}
+    >
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
 
       {/* 關卡切換黑曜石柔和淡入遮罩 */}
@@ -961,7 +981,7 @@ export default function GameView() {
             </div>
           )}
 
-          {ui.canFocusInput && !ui.keyboard3dOpen && ui.focused !== 'machine' && (
+          {!IS_TOUCH && ui.canFocusInput && !ui.keyboard3dOpen && ui.focused !== 'machine' && (
             <button
               className="cm-reticle-action-btn"
               onClick={() => {
@@ -1210,6 +1230,7 @@ export default function GameView() {
 
       {/* 側滑互動式密碼工作台 v5 */}
       {inLevel && workbenchOpen && currentLevel && (
+        <Suspense fallback={null}>
         <WorkbenchDrawer
           level={currentLevel}
           note={save.notes[currentLevel.id] ?? ''}
@@ -1228,6 +1249,7 @@ export default function GameView() {
           onPipelineUsed={() => triggerFlag('usedPipeline')}
           onClose={() => setWorkbenchOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* 中央序廳 HUD：完全空曠大廳＋九扇大門，無任何啟動看板或頂部橫幅，僅保留極簡右上角圖示與底部一句提示 */}
@@ -1345,6 +1367,7 @@ export default function GameView() {
 
       {/* 全館控制台彈窗 */}
       {drawerTab !== null && (
+        <Suspense fallback={null}>
         <MuseumDrawer
           initialTab={drawerTab}
           save={save}
@@ -1377,6 +1400,7 @@ export default function GameView() {
           onResetSave={() => setSave(resetSave())}
           onClose={() => setDrawerTab(null)}
         />
+        </Suspense>
       )}
     </div>
   );
