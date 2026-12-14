@@ -61,7 +61,10 @@ const initialUI: LevelUIState = {
 
 const IS_TOUCH =
   typeof window !== 'undefined' &&
-  ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+  ('ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    new URLSearchParams(window.location.search).get('touch') === '1');
 
 const JOY_R = 44;
 
@@ -1169,34 +1172,19 @@ export default function GameView() {
               onPointerMove={joyMove}
               onPointerUp={joyEnd}
               onPointerCancel={joyEnd}
-              style={{
-                position: 'absolute',
-                left: 20,
-                bottom: 24,
-                width: 114,
-                height: 114,
-                borderRadius: '50%',
-                border: '1px solid rgba(217,164,65,0.4)',
-                background: 'rgba(10,13,19,0.55)',
-                touchAction: 'none',
-                zIndex: 25,
-              }}
+              className="cm-joystick"
+              role="group"
+              aria-label="移動搖桿"
             >
               <div
+                className="cm-joystick-nub"
                 style={{
-                  position: 'absolute',
-                  left: '50%',
-                  top: '50%',
-                  width: 48,
-                  height: 48,
-                  borderRadius: '50%',
-                  background: 'rgba(217,164,65,0.72)',
                   transform: `translate(calc(-50% + ${nub.x}px), calc(-50% + ${nub.y}px))`,
                 }}
               />
             </div>
             {inLevel ? (
-              <div style={{ position: 'absolute', right: 18, bottom: 32, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 25 }}>
+              <div className="cm-touch-actions">
                 <button
                   className="cm-btn primary"
                   onClick={() => {
@@ -1211,7 +1199,7 @@ export default function GameView() {
               ui.hubNearIndex &&
               ui.hubNearIndex > 0 &&
               isChapterUnlocked(save, ui.hubNearIndex) ? (
-              <div style={{ position: 'absolute', right: 18, bottom: 32, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 25 }}>
+              <div className="cm-touch-actions">
                 <button className="cm-btn primary" onClick={() => enterChapter(ui.hubNearIndex!)}>
                   <Icon name="door" size={15} /> 進入第 {ui.hubNearIndex} 章
                 </button>
